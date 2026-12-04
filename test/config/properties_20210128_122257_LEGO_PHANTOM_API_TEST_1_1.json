@@ -5566,6 +5566,7 @@
         "TE": 3,
         "TR": 10,
         "channels": 1,
+        "date": "2021-01-28 13:52:13.309000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5593,6 +5594,7 @@
     "RawData_job0_28_LEGO_PHANTOM_1": {
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 14:14:41.056000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5621,6 +5623,7 @@
         "TE": 20,
         "TR": 2000,
         "channels": 1,
+        "date": "2021-01-28 14:15:30.037000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5649,6 +5652,7 @@
         "TE": 15,
         "TR": 2000,
         "channels": 1,
+        "date": "2021-01-28 14:25:55.493000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5676,6 +5680,7 @@
     "RawData_job0_38_LEGO_PHANTOM_1": {
         "TE": 4,
         "channels": 1,
+        "date": "2021-01-28 14:26:19.015000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5704,6 +5709,7 @@
         "TE": 5,
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 12:58:04.177000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5732,6 +5738,7 @@
         "TE": 3,
         "TR": 10,
         "channels": 1,
+        "date": "2021-01-28 13:52:13.309000+01:00",
         "dim_type": [
             "sample",
             "channel",
@@ -5760,6 +5767,7 @@
         "TE": 5,
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 12:58:04.177000+01:00",
         "dim_type": [
             "sample",
             "channel",

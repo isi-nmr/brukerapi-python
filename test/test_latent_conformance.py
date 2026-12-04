@@ -301,3 +301,34 @@ def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     assert dataset.channels == receivers
     # spec 3.1: the per-scan block holds every active channel's samples
     assert dataset.acq_length == 2 * points * receivers
+
+
+def test_parse_pvtime_handles_legacy_iso_and_struct_forms_and_rawdata_date(tmp_path):
+    """Spec 2.2 / 7.1 / 9: parse_pvtime is locale-independent and handles legacy strings,
+    ISO-8601 pvtime_t strings, and (seconds, ms, tzMinutes) structs on 2dseq, fid, and rawdata."""
+    import datetime
+
+    from brukerapi.utils import parse_pvtime
+
+    assert parse_pvtime("14:09:24 6 Mar 2018") == datetime.datetime(2018, 3, 6, 14, 9, 24)
+    expected_aware = datetime.datetime(2018, 3, 6, 14, 9, 24, 219000, tzinfo=datetime.timezone(datetime.timedelta(hours=1)))
+    assert parse_pvtime("2018-03-06T14:09:24,219+0100") == expected_aware
+    assert parse_pvtime([1520341764, 219, 60]) == expected_aware
+
+    # Verify rawdata exposes date using ACQ_abs_time pvtime_t struct when ACQ_time is absent.
+    experiment = tmp_path / "1"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_abs_time": Verbatim("(1520341764, 219, 60)"),
+            "ACQ_jobs": Verbatim("( 1 )\n(8, 1, 0, 2, 101, 5000, 2, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(experiment / "method", {"PVM_EncNReceivers": 1})
+    write_binary(experiment / "rawdata.job0", np.zeros((8, 1, 2), dtype="<i4"), np.dtype("<i4"))
+
+    raw = Dataset(experiment / "rawdata.job0", load=LOAD_STAGES["properties"])
+    assert raw.date == expected_aware

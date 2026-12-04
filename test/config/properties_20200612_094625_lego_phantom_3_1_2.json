@@ -6896,6 +6896,7 @@
         "TE": 5,
         "TR": 1000,
         "channels": 1,
+        "date": "2020-06-12 12:20:47.319000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -6923,6 +6924,7 @@
     "RawData_job0_33_lego_phantom_3_2": {
         "TR": 1000,
         "channels": 1,
+        "date": "2020-06-12 12:40:13.577000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -6951,6 +6953,7 @@
         "TE": 20,
         "TR": 2000,
         "channels": 1,
+        "date": "2020-06-12 12:45:49.984000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -6979,6 +6982,7 @@
         "TE": 15,
         "TR": 2000,
         "channels": 1,
+        "date": "2020-06-12 12:50:25.880000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -7006,6 +7010,7 @@
     "RawData_job0_37_lego_phantom_3_2": {
         "TR": 2000,
         "channels": 1,
+        "date": "2020-06-12 12:52:57.018000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -7034,6 +7039,7 @@
         "TE": 3,
         "TR": 32.3528791208791,
         "channels": 1,
+        "date": "2020-06-12 10:17:27.972000+02:00",
         "dim_type": [
             "sample",
             "channel",
@@ -7062,6 +7068,7 @@
         "TE": 3,
         "TR": 32.3528791208791,
         "channels": 1,
+        "date": "2020-06-12 10:17:27.972000+02:00",
         "dim_type": [
             "sample",
             "channel",

@@ -62,6 +62,16 @@
       ]
     }
   ],
+  "date": [
+    {
+      "cmd": "parse_pvtime(#ACQ_time)",
+      "conditions": []
+    },
+    {
+      "cmd": "parse_pvtime(#ACQ_abs_time)",
+      "conditions": []
+    }
+  ],
   "TR": [
     {
         "cmd": "#PVM_RepetitionTime",
