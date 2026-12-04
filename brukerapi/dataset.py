@@ -1600,13 +1600,23 @@ class Dataset:
         descriptors = np.atleast_1d(np.asarray(self._parameter_value("ACQ_dim_desc", []))).astype(str)
         if dimension not in (2, 3) or any(descriptor != "Spatial" for descriptor in descriptors):
             raise UnsupportedDatasetType(f"an acquisition affine for {self.path}, whose {dimension} dimensions are {descriptors.tolist()} rather than 2 or 3 spatial (spec 5.1),")
-        matrices = self._acquisition_value("ACQ_grad_matrix", "PVM_SPackArrGradOrient", per_package=True)
+        grad_matrix = self._parameter_value("ACQ_grad_matrix")
+        if grad_matrix is None:
+            grad_matrix = self._parameter_value("ACQ_GradientMatrix")
+        if grad_matrix is not None:
+            matrices = np.asarray(grad_matrix, dtype=float)
+        else:
+            matrices = self._acquisition_value("ACQ_grad_matrix", "PVM_SPackArrGradOrient", per_package=True)
         if matrices is None:
             raise UnsupportedDatasetType(f"an acquisition affine for {self.path}, which carries neither ACQ_grad_matrix nor PVM_SPackArrGradOrient (spec 5.4),")
 
-        generation = str(getattr(self, "pv_version", "") or "").split(".")[0]
+        pv_version = str(getattr(self, "pv_version", "") or "")
+        if not pv_version:
+            pv_version = str(self._parameter_value("ACQ_sw_version", "") or "").replace("PV-", "").replace("PV ", "").strip()
+        generation = pv_version.split(".")[0]
+        is_pv360 = generation == "360" or "ACQ_GradientMatrix" in self or "ACQ_ScanPipeJobSettings" in self
         frame = VISU_DICOM_PV_MATRIX
-        if generation == "360":
+        if is_pv360:
             position = str(self._parameter_value("ACQ_patient_pos", ""))
             if position not in SUBJECT_POSITION_MATRICES:
                 raise UnsupportedDatasetType(
@@ -1673,8 +1683,8 @@ class Dataset:
             if dimension == 3:
                 step = fov[2] / size[2]
                 columns.append(normal * step)
-                # PV5.1 puts partition N/2 at the centre like the in-plane axes; PV6 onwards centres the grid between partitions
-                origin = origin - normal * (fov[2] / 2 - (0.0 if generation == "5" else step / 2))
+                # Pre-PV6 puts partition N/2 at the centre like the in-plane axes; PV6 onwards centres the grid between partitions
+                origin = origin - normal * (fov[2] / 2 - (0.0 if generation in {"2", "3", "4", "5"} else step / 2))
             else:
                 step = spacing
                 for other in (index + 1, index - 1):
