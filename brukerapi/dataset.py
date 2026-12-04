@@ -259,6 +259,7 @@ SUPPORTED_REPORT_FORMATS = frozenset({"json", "yml"})
 # equipment group, not to 7.9 acquisition.
 METADATA_GROUPS = {
     "visu_instance": (("VisuInstance",), ("VisuVersion", "VisuUid", "VisuCreator", "VisuCreatorVersion", "VisuCreationDate")),
+    "visu_core": ((), ("VisuCoreAtsCenterDistance", "VisuCoreModalityOffset")),
     "visu_subject": (("VisuSubject",), ()),
     "visu_study": (("VisuStudy",), ()),
     "visu_series": (("VisuSeries",), ("VisuExperimentNumber", "VisuProcessingNumber")),
@@ -1520,6 +1521,43 @@ class Dataset:
         """
         return [float(np.linalg.norm(self.affine_of_package(package)[:3, 2])) for package in range(len(self.slice_packages_index()))]
 
+    @property
+    def ats_center_distance(self):
+        """Distance (mm) from the ATS reference origin to the selected study position.
+
+        Spec 5.8 / 7.2 / 12: reads ``VisuCoreAtsCenterDistance`` and falls back
+        to ``ACQ_AtsCenterDistance`` on raw acquisitions. Returns ``None`` when
+        neither parameter is present. ParaVision already writes
+        ``VisuCorePosition``, ``ACQ_slice_offset``, vendor DICOM
+        ``ImagePositionPatient``, and vendor NIfTI exports in the ATS study
+        frame, so :attr:`affine` is not shifted by this distance.
+        """
+        value = self._parameter_value("VisuCoreAtsCenterDistance")
+        if value is None:
+            value = self._parameter_value("ACQ_AtsCenterDistance")
+        if value is None:
+            return None
+        array = np.atleast_1d(np.asarray(value, dtype=float))
+        return float(array[0]) if array.size else None
+
+    @property
+    def modality_offset(self):
+        """Offset vector (mm) mapping the Visu patient frame to the modality isocentre.
+
+        Spec 7.2 / 12: reads ``VisuCoreModalityOffset`` (shape ``(3,)`` for a
+        single vector, or ``(N, 3)`` if frame-dependent) and returns ``None``
+        when absent. On PV360 ATS scans with a bed shift (``ACQ_AtsOffsets``),
+        ``p_isocentre = p_visu + dataset.modality_offset`` converts a Visu/DICOM
+        patient coordinate back to the magnet isocentre frame.
+        """
+        value = self._parameter_value("VisuCoreModalityOffset")
+        if value is None:
+            return None
+        array = np.asarray(value, dtype=float)
+        if array.size == 3:
+            return array.reshape(3)
+        return array
+
     def _acquisition_value(self, name, fallback, *, per_package=False):
         """`name` from acqp, else `fallback` from the method (spec 4.2), repeated per slice if per package.
 
@@ -1857,7 +1895,9 @@ class Dataset:
             for name in parameter_file.get_parameters():
                 for group, (prefixes, names) in METADATA_GROUPS.items():
                     if name in names:
-                        field = self._metadata_field(name, "Visu")
+                        group_prefix = "".join(part.capitalize() for part in group.split("_"))
+                        prefix = group_prefix if name.startswith(group_prefix) else "Visu"
+                        field = self._metadata_field(name, prefix)
                     else:
                         # longest prefix first, so VisuAcquisitionProtocol is not
                         # cut at the shorter VisuAcq
