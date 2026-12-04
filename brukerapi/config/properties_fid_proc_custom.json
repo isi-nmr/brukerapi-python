@@ -56,6 +56,31 @@
       "comment": "spec 3.5: these live in the PROCNO, so the id names the reconstruction as a 2dseq id does"
     }
   ],
+  "sw_hz": [
+    {
+      "cmd": "#PVM_SpecSWH",
+      "conditions": ["#PVM_SpecSWH > 0"],
+      "comment": "spec 5.3: PV360 spectroscopy writes SW_h=0 and leaves PVM_EffSWh at an unused default; prefer PVM_SpecSWH or ACQ_jobs[0].swh"
+    },
+    {
+      "cmd": "#ACQ_jobs.nested[0][5]",
+      "conditions": ["len(#ACQ_jobs.nested[0]) > 5", "#ACQ_jobs.nested[0][5] > 0"]
+    },
+    {
+      "cmd": "#PVM_EffSWh",
+      "conditions": ["#PVM_EffSWh > 0"]
+    },
+    {
+      "cmd": "#SW_h",
+      "conditions": ["#SW_h > 0"]
+    }
+  ],
+  "dwell_s": [
+    {
+      "cmd": "1./ @sw_hz / 2.",
+      "conditions": ["@sw_hz!=0"]
+    }
+  ],
   "TE": [
     {
       "cmd": "#PVM_EchoTime",

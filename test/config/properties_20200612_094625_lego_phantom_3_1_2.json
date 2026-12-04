@@ -4870,6 +4870,7 @@
             16,
             3
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_10_lego_phantom_3_2",
         "k_space": [
             256,
@@ -4920,6 +4921,7 @@
             2,
             3
         ],
+        "group_delay": 68.003173828125,
         "id": "FID_11_lego_phantom_3_2",
         "k_space": [
             256,
@@ -4969,6 +4971,7 @@
             32,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_12_lego_phantom_3_2",
         "k_space": [
             256,
@@ -5019,6 +5022,7 @@
             3,
             1
         ],
+        "group_delay": 68.003173828125,
         "id": "FID_13_lego_phantom_3_2",
         "k_space": [
             256,
@@ -5069,6 +5073,7 @@
             128,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_14_lego_phantom_3_2",
         "k_space": [
             128,
@@ -5119,6 +5124,7 @@
             128,
             1
         ],
+        "group_delay": 35.9937744140625,
         "id": "FID_15_lego_phantom_3_2",
         "k_space": [
             128,
@@ -5168,6 +5174,7 @@
             1,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_16_lego_phantom_3_2",
         "k_space": [
             96,
@@ -5216,6 +5223,7 @@
             1,
             6
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_17_lego_phantom_3_2",
         "k_space": [
             96,
@@ -5264,6 +5272,7 @@
             5,
             4
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_18_lego_phantom_3_2",
         "k_space": [
             96,
@@ -5314,6 +5323,7 @@
             29,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_19_lego_phantom_3_2",
         "k_space": [
             96,
@@ -5364,6 +5374,7 @@
             8,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_20_lego_phantom_3_2",
         "k_space": [
             96,
@@ -5412,6 +5423,7 @@
             5,
             1
         ],
+        "group_delay": 68.0581207275391,
         "id": "FID_21_lego_phantom_3_2",
         "k_space": [
             64,
@@ -5460,6 +5472,7 @@
             4,
             1
         ],
+        "group_delay": 68.0581207275391,
         "id": "FID_22_lego_phantom_3_2",
         "k_space": [
             64,
@@ -5508,6 +5521,7 @@
             3,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_23_lego_phantom_3_2",
         "k_space": [
             978,
@@ -5556,6 +5570,7 @@
             1,
             31
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_24_lego_phantom_3_2",
         "k_space": [
             336,
@@ -5605,6 +5620,7 @@
             804,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_25_lego_phantom_3_2",
         "k_space": [
             135,
@@ -5655,6 +5671,7 @@
             804,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_26_lego_phantom_3_2",
         "k_space": [
             135,
@@ -5705,6 +5722,7 @@
             804,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_27_lego_phantom_3_2",
         "k_space": [
             135,
@@ -5755,6 +5773,7 @@
             51360,
             1
         ],
+        "group_delay": 20.003173828125,
         "id": "FID_28_lego_phantom_3_2",
         "k_space": [
             71,
@@ -5804,6 +5823,7 @@
             51896,
             1
         ],
+        "group_delay": 2.49000549316406,
         "id": "FID_29_lego_phantom_3_2",
         "k_space": [
             256,
@@ -5849,6 +5869,7 @@
             16,
             16
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_30_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -5895,6 +5916,7 @@
             128,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_31_lego_phantom_3_2",
         "k_space": [
             128,
@@ -5940,6 +5962,7 @@
             1,
             25
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_32_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -5979,6 +6002,7 @@
             1,
             3
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_33_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -6022,6 +6046,7 @@
             4,
             64
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_34_lego_phantom_3_2",
         "k_space": [
             96,
@@ -6065,6 +6090,7 @@
             1,
             2
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_35_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -6105,6 +6131,7 @@
             1,
             1
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_36_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -6144,6 +6171,7 @@
             1,
             1
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_37_lego_phantom_3_2",
         "k_space": [
             2048,
@@ -6183,6 +6211,7 @@
             12,
             1
         ],
+        "group_delay": 67.9839172363281,
         "id": "FID_38_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6223,6 +6252,7 @@
             1,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_39_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6268,6 +6298,7 @@
             256,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_3_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6318,6 +6349,7 @@
             256,
             1
         ],
+        "group_delay": 67.99658203125,
         "id": "FID_40_lego_phantom_3_2",
         "k_space": [
             192,
@@ -6368,6 +6400,7 @@
             2,
             32
         ],
+        "group_delay": 35.9970550537109,
         "id": "FID_42_lego_phantom_3_2",
         "k_space": [
             128,
@@ -6417,6 +6450,7 @@
             96,
             6
         ],
+        "group_delay": 67.98291015625,
         "id": "FID_43_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6467,6 +6501,7 @@
             256,
             1
         ],
+        "group_delay": 67.997802734375,
         "id": "FID_44_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6516,6 +6551,7 @@
             5,
             1
         ],
+        "group_delay": 68.1181945800781,
         "id": "FID_45_lego_phantom_3_2",
         "k_space": [
             128,
@@ -6565,6 +6601,7 @@
             32,
             1
         ],
+        "group_delay": 67.9906311035156,
         "id": "FID_47_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6616,6 +6653,7 @@
             45,
             16
         ],
+        "group_delay": 68.0677032470703,
         "id": "FID_48_lego_phantom_3_2",
         "k_space": [
             128,
@@ -6667,6 +6705,7 @@
             1,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_4_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6717,6 +6756,7 @@
             256,
             1
         ],
+        "group_delay": 68.003173828125,
         "id": "FID_6_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6767,6 +6807,7 @@
             256,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_7_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6817,6 +6858,7 @@
             32,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_8_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6867,6 +6909,7 @@
             8,
             6
         ],
+        "group_delay": 68.003173828125,
         "id": "FID_9_lego_phantom_3_2",
         "k_space": [
             256,
@@ -6902,6 +6945,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_30_lego_phantom_3_2",
         "job_desc": [
             4096,
@@ -6919,7 +6964,8 @@
             4096,
             1,
             427
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_33_lego_phantom_3_2": {
         "TR": 1000,
@@ -6930,6 +6976,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_33_lego_phantom_3_2",
         "job_desc": [
             4096,
@@ -6947,7 +6995,8 @@
             4096,
             1,
             24
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_35_lego_phantom_3_2": {
         "TE": 20,
@@ -6959,6 +7008,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_35_lego_phantom_3_2",
         "job_desc": [
             4096,
@@ -6976,7 +7027,8 @@
             4096,
             1,
             128
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_36_lego_phantom_3_2": {
         "TE": 15,
@@ -6988,6 +7040,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_36_lego_phantom_3_2",
         "job_desc": [
             4096,
@@ -7005,7 +7059,8 @@
             4096,
             1,
             64
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_37_lego_phantom_3_2": {
         "TR": 2000,
@@ -7016,6 +7071,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_37_lego_phantom_3_2",
         "job_desc": [
             4096,
@@ -7033,7 +7090,8 @@
             4096,
             1,
             128
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_5_lego_phantom_3_2": {
         "TE": 3,
@@ -7045,6 +7103,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 5e-06,
+        "group_delay": 20.003173828125,
         "id": "RawData_job0_5_lego_phantom_3_2",
         "job_desc": [
             512,
@@ -7062,7 +7122,8 @@
             512,
             1,
             81920
-        ]
+        ],
+        "sw_hz": 100000
     },
     "RawData_job1_5_lego_phantom_3_2": {
         "TE": 3,
@@ -7074,6 +7135,8 @@
             "channel",
             "scan"
         ],
+        "dwell_s": 5e-06,
+        "group_delay": 20.003173828125,
         "id": "RawData_job1_5_lego_phantom_3_2",
         "job_desc": [
             64,
@@ -7091,6 +7154,7 @@
             64,
             1,
             81920
-        ]
+        ],
+        "sw_hz": 100000
     }
 }

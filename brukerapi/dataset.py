@@ -50,6 +50,7 @@ RECIPE_EVAL_NAMESPACE = {
     # A recipe must size a file through this rather than os.stat: an archive
     # member has no filesystem path (see brukerapi.paths).
     "file_size": file_size,
+    "float": float,
     "int": int,
     "len": len,
     "np": np,
@@ -819,6 +820,16 @@ class Dataset:
         except KeyError:
             settings = []
         return settings[index] if index is not None and index < len(settings) else None
+
+    @property
+    def rawdata_rx_filter_info(self):
+        """The §5.3 receiver-filter info record paired with this rawdata job, if present."""
+        index = self._rawdata_job_index()
+        try:
+            info = self["ACQ_RxFilterInfo"].nested
+        except KeyError:
+            info = []
+        return info[index] if index is not None and index < len(info) else None
 
     @property
     def rawdata_job_discarded(self):

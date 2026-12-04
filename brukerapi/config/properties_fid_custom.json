@@ -75,13 +75,37 @@
   "sw_hz": [
     {
         "cmd": "#SW_h",
-        "conditions": []
+        "conditions": ["#SW_h > 0"],
+        "comment": "spec 5.3: PV360 3.4+ writes SW_h=0 on native scans; only accept positive SW_h"
+    },
+    {
+        "cmd": "#ACQ_jobs.nested[0][5]",
+        "conditions": ["len(#ACQ_jobs.nested[0]) > 5", "#ACQ_jobs.nested[0][5] > 0"]
+    },
+    {
+        "cmd": "#PVM_SpecSWH",
+        "conditions": ["#PVM_SpecSWH > 0"]
+    },
+    {
+        "cmd": "#PVM_EffSWh",
+        "conditions": ["#PVM_EffSWh > 0"]
     }
   ],
   "dwell_s": [
     {
         "cmd": "1./ @sw_hz / 2.",
         "conditions": ["@sw_hz!=0"]
+    }
+  ],
+  "group_delay": [
+    {
+        "cmd": "float(#ACQ_RxFilterInfo.nested[0][0])",
+        "conditions": [],
+        "comment": "spec 5.3: PV360 writes GRPDLY=-1 sentinel; ACQ_RxFilterInfo[].groupDelay gives the uncompensated filter delay"
+    },
+    {
+        "cmd": "float(#GRPDLY)",
+        "conditions": ["#GRPDLY >= 0"]
     }
   ],
   "TR": [
