@@ -56,6 +56,8 @@ REQUIRED_PROPERTIES = {
     ],
     "rawdata": ["numpy_dtype", "job_desc", "channels", "shape_storage", "dim_type"],
     "traj": ["numpy_dtype", "scheme_id", "traj_type", "shape_storage", "permute", "final", "dim_type"],
+    "trajDC": ["numpy_dtype", "scheme_id", "traj_type", "shape_storage", "permute", "final", "dim_type"],
+    "b0": ["numpy_dtype", "scheme_id", "shape_storage", "shape_final", "dim_type"],
 }
 
 
@@ -636,6 +638,30 @@ class SchemaTraj(Schema):
         data = np.reshape(data, permuted_storage, order="F")
         data = np.transpose(data, self.permutation_inverse(layouts["permute"]))
         return np.reshape(data, layouts["storage"], order="F")
+
+
+class SchemaB0(Schema):
+    """Schema for non-Cartesian ``b0`` eddy-current phase-correction files (spec §3.5, §14.5).
+
+    Stored as Fortran-ordered ``(2, samples, projections)`` float64 real/imag pairs
+    matching ``traj`` (UTE/UTE3D/ZTE) or ``trajDC`` (SPIRAL/DtiSpiral).
+    """
+
+    @property
+    def layouts(self):
+        return {
+            "storage": self._dataset.shape_storage,
+            "final": self._dataset.shape_final,
+        }
+
+    def deserialize(self, data, layouts):
+        return data[0, ...] + 1j * data[1, ...]
+
+    def serialize(self, data, layouts):
+        out = np.empty(layouts["storage"], dtype=self._dataset.numpy_dtype, order="F")
+        out[0, ...] = np.real(data)
+        out[1, ...] = np.imag(data)
+        return out
 
 
 class SchemaRawdata(Schema):

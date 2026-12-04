@@ -30,7 +30,7 @@ from .exceptions import (
 )
 from .jcampdx import JCAMPDX
 from .paths import as_path, file_size, listdir, read_array, traverse, with_suffix
-from .schemas import Schema2dseq, SchemaFid, SchemaFidCompanion, SchemaRawdata, SchemaTraj
+from .schemas import Schema2dseq, SchemaB0, SchemaFid, SchemaFidCompanion, SchemaRawdata, SchemaTraj
 from .utils import DATTYPE_WORD_TYPES, transposed_size
 
 LOAD_STAGES = {
@@ -92,6 +92,20 @@ DEFAULT_STATES = {
     "traj": {
         "parameter_files": ["acqp", "method"],
         "property_files": [Path(__file__).parents[0] / "config/properties_traj_core.json", Path(__file__).parents[0] / "config/properties_traj_custom.json"],
+        "load": LOAD_STAGES["all"],
+        "mmap": False,
+    },
+    # Spec 3.5 / 14.5: optional spiral delay-corrected trajectory and B0 eddy-current
+    # phase-correction datasets, exposed alongside `traj`.
+    "trajDC": {
+        "parameter_files": ["acqp", "method"],
+        "property_files": [Path(__file__).parents[0] / "config/properties_traj_core.json", Path(__file__).parents[0] / "config/properties_traj_dc_custom.json"],
+        "load": LOAD_STAGES["all"],
+        "mmap": False,
+    },
+    "b0": {
+        "parameter_files": ["acqp", "method"],
+        "property_files": [Path(__file__).parents[0] / "config/properties_b0_core.json", Path(__file__).parents[0] / "config/properties_b0_custom.json"],
         "load": LOAD_STAGES["all"],
         "mmap": False,
     },
@@ -204,6 +218,50 @@ RELATIVE_PATHS = {
         "AdjStatePerScan": "./AdjStatePerScan",
         "AdjStatePerStudy": "../AdjStatePerStudy",
     },
+    "trajDC": {
+        "method": "./method",
+        "acqp": "./acqp",
+        "configscan": "./configscan",
+        "uxnmr.par": "./uxnmr.par",
+        "specpar": "./specpar",
+        "subject": "../subject",
+        "ResultState": "../ResultState",
+        "study.MR": "../study.MR",
+        "study.PT": "../study.PT",
+        "reco": "./pdata/1/reco",
+        "methreco": "./pdata/1/methreco",
+        "pvmeta": "./pdata/1/pvmeta",
+        "d3proc": "./pdata/1/d3proc",
+        "id": "./pdata/1/id",
+        "procs": "./pdata/1/procs",
+        "roi": "./pdata/1/roi",
+        "isa": "./pdata/1/isa",
+        "visu_pars": "./pdata/1/visu_pars",
+        "AdjStatePerScan": "./AdjStatePerScan",
+        "AdjStatePerStudy": "../AdjStatePerStudy",
+    },
+    "b0": {
+        "method": "./method",
+        "acqp": "./acqp",
+        "configscan": "./configscan",
+        "uxnmr.par": "./uxnmr.par",
+        "specpar": "./specpar",
+        "subject": "../subject",
+        "ResultState": "../ResultState",
+        "study.MR": "../study.MR",
+        "study.PT": "../study.PT",
+        "reco": "./pdata/1/reco",
+        "methreco": "./pdata/1/methreco",
+        "pvmeta": "./pdata/1/pvmeta",
+        "d3proc": "./pdata/1/d3proc",
+        "id": "./pdata/1/id",
+        "procs": "./pdata/1/procs",
+        "roi": "./pdata/1/roi",
+        "isa": "./pdata/1/isa",
+        "visu_pars": "./pdata/1/visu_pars",
+        "AdjStatePerScan": "./AdjStatePerScan",
+        "AdjStatePerStudy": "../AdjStatePerStudy",
+    },
     "rawdata": {
         "method": "./method",
         "acqp": "./acqp",
@@ -278,6 +336,8 @@ SUPPORTED_SUBTYPES = {
     "fid_refscan": {"64"},
     "2dseq": {""},
     "traj": {""},
+    "trajDC": {""},
+    "b0": {""},
     "rawdata": {"Navigator"},
 }
 FID_COMPANION_SUBTYPES = {"navFid", "orig", "spiral"}
@@ -482,6 +542,17 @@ class Dataset:
         result.update(passed)
         self._state = result
 
+    def _resolve_parameter_path(self, file):
+        if file in RELATIVE_PATHS[self.type]:
+            rel = RELATIVE_PATHS[self.type][file]
+            path = traverse(self.path.parent, rel)
+            if not path.exists() and self.type in {"fid_proc", "fid_refscan"} and rel.startswith("../../"):
+                local = self.path.parent / file
+                if local.exists():
+                    return local
+            return path
+        return as_path(file)
+
     def _validate(self):
         """Validate Dataset
 
@@ -499,7 +570,7 @@ class Dataset:
         # Check whether all necessary JCAMP-DX files are present
         if self._state.get("load") >= LOAD_STAGES["parameters"]:
             for i in DEFAULT_STATES[self.type]["parameter_files"]:
-                param_path = traverse(self.path.parent, RELATIVE_PATHS[self.type][i])
+                param_path = self._resolve_parameter_path(i)
                 if i not in set(listdir(param_path.parent)):
                     raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
 
@@ -540,6 +611,24 @@ class Dataset:
                 RuntimeWarning,
                 stacklevel=2,
             )
+        try:
+            self.load_traj_dc()
+        except Exception as error:
+            self._traj_dc = None
+            warnings.warn(
+                f"Could not load optional trajectory {self.path.parent / 'trajDC'}: {error}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
+        try:
+            self.load_b0()
+        except Exception as error:
+            self._b0 = None
+            warnings.warn(
+                f"Could not load optional B0 correction {self.path.parent / 'b0'}: {error}",
+                RuntimeWarning,
+                stacklevel=2,
+            )
         self.load_fid_companions()
 
     def unload(self):
@@ -552,6 +641,8 @@ class Dataset:
         self.unload_schema()
         self.unload_data()
         self.unload_traj()
+        self.unload_traj_dc()
+        self.unload_b0()
         self.unload_fid_companions()
 
     """
@@ -586,10 +677,7 @@ class Dataset:
             dataset["PVM_DwDir"].value
 
         """
-        if file in RELATIVE_PATHS[self.type]:
-            path = traverse(self.path.parent, RELATIVE_PATHS[self.type][file])
-        else:
-            path = as_path(file)
+        path = self._resolve_parameter_path(file)
 
         if not hasattr(self, "_parameters") or self._parameters is None:
             self._parameters = {path.name: JCAMPDX(path)}
@@ -907,7 +995,7 @@ class Dataset:
             return "ZTE"
 
         n_projections = self._parameter_value("NPro")
-        if self.type == "traj":
+        if self.type in {"traj", "trajDC", "b0"}:
             return "RADIAL" if n_projections is not None and int(n_projections) > 0 else None
 
         if "CSI" in family:
@@ -1010,8 +1098,10 @@ class Dataset:
             self._schema = Schema2dseq(self)
         elif self.type == "rawdata":
             self._schema = SchemaRawdata(self)
-        elif self.type == "traj":
+        elif self.type in {"traj", "trajDC"}:
             self._schema = SchemaTraj(self)
+        elif self.type == "b0":
+            self._schema = SchemaB0(self)
 
     def unload_schema(self):
         self._schema = None
@@ -1102,7 +1192,7 @@ class Dataset:
     """
 
     def load_traj(self, **kwargs):
-        if (self.path.parent / "traj").exists() and self.type != "traj":
+        if (self.path.parent / "traj").exists() and self.type not in {"traj", "trajDC", "b0"}:
             self._traj = Dataset(
                 self.path.parent / "traj",
                 load=LOAD_STAGES["empty"],
@@ -1117,6 +1207,40 @@ class Dataset:
 
     def unload_traj(self):
         self._traj = None
+
+    def load_traj_dc(self, **kwargs):
+        if (self.path.parent / "trajDC").exists() and self.type not in {"traj", "trajDC", "b0"}:
+            self._traj_dc = Dataset(
+                self.path.parent / "trajDC",
+                load=LOAD_STAGES["empty"],
+                scheme_id=getattr(self, "scheme_id", None),
+            )
+            self._traj_dc._parameters = self.parameters
+            self._traj_dc.load_properties()
+            self._traj_dc._schema = SchemaTraj(self._traj_dc)
+            self._traj_dc.load_data()
+        else:
+            self._traj_dc = None
+
+    def unload_traj_dc(self):
+        self._traj_dc = None
+
+    def load_b0(self, **kwargs):
+        if (self.path.parent / "b0").exists() and self.type not in {"traj", "trajDC", "b0"}:
+            self._b0 = Dataset(
+                self.path.parent / "b0",
+                load=LOAD_STAGES["empty"],
+                scheme_id=getattr(self, "scheme_id", None),
+            )
+            self._b0._parameters = self.parameters
+            self._b0.load_properties()
+            self._b0._schema = SchemaB0(self._b0)
+            self._b0.load_data()
+        else:
+            self._b0 = None
+
+    def unload_b0(self):
+        self._b0 = None
 
     """
     FID COMPANIONS
@@ -1267,6 +1391,8 @@ class Dataset:
             "path",
             "_data",
             "_traj",
+            "_traj_dc",
+            "_b0",
             "_fid_companions",
             "_state",
             "_schema",
@@ -1880,9 +2006,29 @@ class Dataset:
 
         :type: *numpy.ndarray*
         """
-        if self._traj is not None:
+        if getattr(self, "_traj", None) is not None:
             return self._traj.data
         raise TrajNotLoaded
+
+    @property
+    def traj_dc(self):
+        """Delay-corrected spiral trajectory array loaded from a ``trajDC`` file (spec §3.5).
+
+        :type: *numpy.ndarray*
+        """
+        if getattr(self, "_traj_dc", None) is not None:
+            return self._traj_dc.data
+        raise TrajNotLoaded("trajDC not loaded")
+
+    @property
+    def b0(self):
+        """Complex B0 eddy-current phase-correction array loaded from a ``b0`` file (spec §3.5).
+
+        :type: *numpy.ndarray*
+        """
+        if getattr(self, "_b0", None) is not None:
+            return self._b0.data
+        raise DataNotLoaded("b0 not loaded")
 
     @property
     def fid_companions(self):

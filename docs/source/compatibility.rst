@@ -14,9 +14,10 @@ Dataset types
 Supported primary binary names are:
 
 * ``fid``
-* ``fid_proc.64``
+* ``fid_proc.64`` and ``fid_refscan.64``
 * ``2dseq``
-* ``traj``
+* ``traj``, ``trajDC`` (optional spiral trajectory), and ``b0`` (optional complex
+  B0 eddy-current phase-correction array)
 * ``rawdata.jobN``
 * named jobs declared by ``ACQ_jobs``, such as ``rawdata.Navigator`` and
   ``rawdata.echoNavigator``

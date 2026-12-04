@@ -1,0 +1,99 @@
+{
+  "numpy_dtype": [
+    {
+      "cmd": "np.dtype('f8').newbyteorder('<')",
+      "conditions": [
+        "#BYTORDA=='little'"
+      ],
+      "comment": "spec 3.5/5.3: b0 holds float64 (real, imag) pairs honoring BYTORDA"
+    },
+    {
+      "cmd": "np.dtype('f8').newbyteorder('>')",
+      "conditions": [
+        "#BYTORDA=='big'"
+      ]
+    },
+    {
+      "cmd": "np.dtype('<f8')",
+      "conditions": []
+    }
+  ],
+  "scheme_id": [
+    {
+      "cmd": "'RADIAL'",
+      "conditions": [
+        [
+          "#PULPROG",
+          [
+            "UTE.ppg",
+            "UTE3D.ppg",
+            "IgUTE.ppg"
+          ]
+        ]
+      ]
+    },
+    {
+      "cmd": "'SPIRAL'",
+      "conditions": [
+        [
+          "#PULPROG",
+          [
+            "SPIRAL.ppg",
+            "DtiSpiral.ppg"
+          ]
+        ]
+      ]
+    },
+    {
+      "cmd": "'ZTE'",
+      "conditions": [
+        [
+          "#PULPROG",
+          [
+            "ZTE.ppg"
+          ]
+        ]
+      ]
+    }
+  ],
+  "dim_type": [
+    {
+      "cmd": [
+        "'sample'",
+        "'projection'"
+      ],
+      "conditions": []
+    }
+  ],
+  "shape_storage": [
+    {
+      "cmd": "(2, int(file_size(self.path) // (2 * @numpy_dtype.itemsize) // #NPro), #NPro)",
+      "conditions": [
+        [
+          "@scheme_id",
+          [
+            "RADIAL",
+            "ZTE"
+          ]
+        ]
+      ]
+    },
+    {
+      "cmd": "(2, int(file_size(self.path) // (2 * @numpy_dtype.itemsize) // #PVM_SpiralNbOfInterleaves), #PVM_SpiralNbOfInterleaves)",
+      "conditions": [
+        [
+          "@scheme_id",
+          [
+            "SPIRAL"
+          ]
+        ]
+      ]
+    }
+  ],
+  "shape_final": [
+    {
+      "cmd": "(@shape_storage[1], @shape_storage[2])",
+      "conditions": []
+    }
+  ]
+}
