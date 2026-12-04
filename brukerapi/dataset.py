@@ -278,7 +278,7 @@ SUPPORTED_SUBTYPES = {
     "fid_refscan": {"64"},
     "2dseq": {""},
     "traj": {""},
-    "rawdata": {"Navigator"},
+    "rawdata": {"Navigator", "DriftCompensation"},
 }
 FID_COMPANION_SUBTYPES = {"navFid", "orig", "spiral"}
 
@@ -893,6 +893,64 @@ class Dataset:
     @staticmethod
     def _count_selected(values):
         return sum(str(value).casefold() in {"yes", "on", "1"} for value in values)
+
+    def _fid_proc_layout(self):
+        """Return ``(shape, dim_type)`` for ``fid_proc.64`` / ``fid_refscan.64`` (spec 3.5)."""
+        spec_matrix = self._parameter_value("PVM_SpecMatrix")
+        if spec_matrix is None:
+            total_complex = int(file_size(self.path) // self.numpy_dtype.itemsize // 2)
+            return (total_complex,), ["k_space_encode_step_0"]
+
+        n_points = int(np.prod(np.atleast_1d(spec_matrix)))
+        if self.type == "fid_refscan":
+            return (n_points,), ["k_space_encode_step_0"]
+
+        # Spec 3.5: fid_proc.64 layout is nPoints x nSlices x nPh1 x nPh2 x nRep
+        # (channel- and average-combined).  Only include spatial axes when
+        # ACQ_dim > 1 because 1-D SVS methods still carry an unused PVM_Matrix
+        # default (e.g. 128).
+        shape = [n_points]
+        dim_type = ["k_space_encode_step_0"]
+
+        n_slices = int(self._parameter_value("NSLICES", 1) or 1)
+        if n_slices > 1:
+            shape.append(n_slices)
+            dim_type.append("slice")
+
+        acq_dim = int(self._parameter_value("ACQ_dim", 1) or 1)
+        if acq_dim > 1:
+            spatial = self._parameter_value("PVM_Matrix")
+            if spatial is None:
+                spatial = self._parameter_value("PVM_EncMatrix")
+            if spatial is not None:
+                spatial_sizes = [int(value) for value in np.atleast_1d(spatial)[: acq_dim - 1] if int(value) > 0]
+                for index, size in enumerate(spatial_sizes, start=1):
+                    shape.append(size)
+                    dim_type.append(f"k_space_encode_step_{index}")
+            elif self.path.exists():
+                total_complex = int(file_size(self.path) // self.numpy_dtype.itemsize // 2)
+                n_rep = int(self._parameter_value("NR", 1) or 1)
+                known = int(np.prod(shape)) * n_rep
+                if total_complex > known and total_complex % known == 0:
+                    shape.append(total_complex // known)
+                    dim_type.append("k_space_encode_step_1")
+
+        n_rep = int(self._parameter_value("NR", 1) or 1)
+        if n_rep > 1:
+            shape.append(n_rep)
+            dim_type.append("repetition")
+
+        return tuple(shape), dim_type
+
+    @property
+    def fid_proc_shape(self):
+        """Final complex array shape for ``fid_proc.64`` / ``fid_refscan.64``."""
+        return self._fid_proc_layout()[0]
+
+    @property
+    def fid_proc_dim_type(self):
+        """Axis labels matching :attr:`fid_proc_shape`."""
+        return self._fid_proc_layout()[1]
 
     def _infer_scheme_id(self):
         # Source of truth for format inference:
