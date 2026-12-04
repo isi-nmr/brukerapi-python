@@ -346,42 +346,40 @@ class SchemaFid(Schema):
     def _permute_to_kspace(self, data, layouts):
         return np.reshape(data, layouts["k_space"], order="F")
 
-    def _reorder_fid_lines(self, data, dir="FW"):
-        """
-        Function to sort phase encoding lines using PVM_EncSteps1
-        :param data ndarray in k-space layout:
-        :return:
-        """
-        # TODO when to use?
-
-        if self._dataset.scheme_id in {"CSI", "SPECTROSCOPY"}:
-            return data
-
-        # Create local copies of variables
+    def _reorder_axis(self, data, param_name, axis, dir="FW"):
         try:
-            PVM_EncSteps1 = self._dataset["PVM_EncSteps1"].value
+            steps = np.atleast_1d(self._dataset[param_name].value)
         except KeyError:
             return data
 
-        # Order encoding steps for sorting
-        PVM_EncSteps1_sorted = np.argsort(PVM_EncSteps1)
-
+        order = np.argsort(steps)
         if dir == "BW":
-            PVM_EncSteps1_sorted = self.permutation_inverse(PVM_EncSteps1_sorted)
+            order = self.permutation_inverse(order)
 
-        if data.shape[1] != len(PVM_EncSteps1_sorted):
-            raise InvalidDataset(f"phase-encode reorder length {len(PVM_EncSteps1_sorted)} does not match k-space axis length {data.shape[1]} for scheme {self._dataset.scheme_id}")
+        if data.shape[axis] != len(order):
+            raise InvalidDataset(f"phase-encode reorder length {len(order)} does not match k-space axis length {data.shape[axis]} for scheme {self._dataset.scheme_id}")
 
-        if np.array_equal(PVM_EncSteps1_sorted, np.arange(len(PVM_EncSteps1_sorted))):
+        if np.array_equal(order, np.arange(len(order))):
             return data
 
-        for index in np.ndindex(data.shape[2:]):
-            index_f = list(index)
-            index_f.insert(0, slice(0, data.shape[1]))
-            index_f.insert(0, slice(0, data.shape[0]))
-            index_f = tuple(index_f)
-            tmp = data[index_f]
-            data[index_f] = tmp[:, PVM_EncSteps1_sorted]
+        return np.take(data, order, axis=axis)
+
+    def _reorder_fid_lines(self, data, dir="FW"):
+        """
+        Function to sort phase encoding lines using PVM_EncSteps1 (and PVM_EncSteps2 for 3-D scans).
+        :param data ndarray in k-space layout:
+        :return:
+        """
+        if self._dataset.scheme_id in {"CSI", "SPECTROSCOPY"}:
+            return data
+
+        data = self._reorder_axis(data, "PVM_EncSteps1", axis=1, dir=dir)
+
+        dim_type = getattr(self._dataset, "dim_type", ())
+        if getattr(self._dataset, "encoded_dim", None) == 3 and "k_space_encode_step_2" in dim_type and self._dataset._parameter_value("PULPROG") != "EPSI.ppg":
+            axis2 = dim_type.index("k_space_encode_step_2")
+            if axis2 < data.ndim:
+                data = self._reorder_axis(data, "PVM_EncSteps2", axis=axis2, dir=dir)
 
         return data
 
@@ -715,43 +713,106 @@ class SchemaRawdata(Schema):
             axes = (BART_READ_DIM, BART_PHS1_DIM, BART_TIME_DIM, BART_TIME2_DIM, BART_BATCH_DIM, BART_COIL_DIM)
             return self._as_bart(k_space, axes) if bart else k_space
 
+        if data.ndim != 3 or data.shape[0] != readout or data.shape[1] != receivers:
+            raise InvalidDataset(f"rawdata sample layout {data.shape} does not match Cartesian metadata (readout={readout}, receivers={receivers}) for {self._dataset.path}")
+
         if encoded_dim == 2:
-            # Spec 5.2, "Acquisition loop nesting (default)":
-            #   NS > ACQ_phase_factor > NSLICES > NI or NSLICES > NA
-            #     > ACQ_size[1]/ACQ_phase_factor > ACQ_size[1] > ACQ_size[2] > NAE > NR
-            # The object level sits INSIDE the phase-encode-group level, so the scan
-            # index runs object + NI*group, not phase + Nphase*object. This is the
-            # same nesting the fid path uses (properties_fid_core.json, CART_2D).
-            phase_factor = int(self._dataset._parameter_value("ACQ_phase_factor", 1)) or 1
-            if phase % phase_factor:
-                raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {phase} phase-encode steps of {self._dataset.path}")
-            encoding_space = (readout, receivers, phase_factor, objects, phase // phase_factor, repetitions)
-            permute = (0, 2, 4, 3, 5, 1)
-            k_space_shape = (readout, phase, objects, repetitions, receivers)
+            k_space = self._cartesian_2d_k_space(
+                data,
+                readout,
+                phase,
+                receivers=receivers,
+                objects=objects,
+                repetitions=repetitions,
+            )
+            axes = (BART_READ_DIM, BART_PHS1_DIM, BART_SLICE_DIM, BART_TIME_DIM, BART_COIL_DIM)
         else:
             if objects != 1:
                 raise UnknownAcqSchemeException(f"cannot establish a 3-D Cartesian rawdata layout with NI={objects} for {self._dataset.path}")
-            encoding_space = (readout, receivers, phase, matrix[2], repetitions)
-            permute = (0, 2, 3, 4, 1)
-            k_space_shape = (readout, phase, matrix[2], repetitions, receivers)
+            k_space = self._cartesian_3d_k_space(
+                data,
+                readout,
+                phase,
+                matrix[2],
+                receivers=receivers,
+                repetitions=repetitions,
+            )
+            axes = (BART_READ_DIM, BART_PHS1_DIM, BART_PHS2_DIM, BART_TIME_DIM, BART_COIL_DIM)
+        return self._as_bart(k_space, axes) if bart else k_space
 
-        if data.ndim != 3 or data.shape[0] != readout or data.shape[1] != receivers:
-            raise InvalidDataset(f"rawdata sample layout {data.shape} does not match Cartesian metadata (readout={readout}, receivers={receivers}) for {self._dataset.path}")
+    def _gen_step_indices(self, steps, axis_size, *, axis_label):
+        """Convert signed ``PVM_EncGenSteps*`` indices to zero-based grid indices in ``[0, axis_size)``."""
+        steps = np.atleast_1d(steps).astype(int)
+        centered = steps + axis_size // 2
+        if centered.size == 0 or (centered.min() >= 0 and centered.max() < axis_size):
+            return centered
+        if int(steps.max() - steps.min()) < axis_size:
+            return steps - int(steps.min())
+        raise InvalidDataset(f"generalized {axis_label} encoding range [{int(steps.min())}..{int(steps.max())}] does not fit axis size {axis_size} for {self._dataset.path}")
+
+    def _cartesian_2d_k_space(self, data, readout, phase, *, receivers, objects, repetitions):
+        # Spec 5.2, "Acquisition loop nesting (default)":
+        #   NS > ACQ_phase_factor > NSLICES > NI or NSLICES > NA
+        #     > ACQ_size[1]/ACQ_phase_factor > ACQ_size[1] > ACQ_size[2] > NAE > NR
+        # The object level sits INSIDE the phase-encode-group level, so the scan
+        # index runs object + NI*group, not phase + Nphase*object. This is the
+        # same nesting the fid path uses (properties_fid_core.json, CART_2D).
+        phase_factor = int(self._dataset._parameter_value("ACQ_phase_factor", 1)) or 1
+        dense_size = readout * receivers * phase * objects * repetitions
+
+        gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+        if data.size != dense_size and gen_steps1 is not None:
+            steps1 = np.atleast_1d(gen_steps1).astype(int)
+            total_steps = steps1.size
+            if 0 < total_steps < phase and data.size == readout * receivers * total_steps * objects * repetitions:
+                if total_steps % phase_factor:
+                    raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {total_steps} generalized phase-encode steps of {self._dataset.path}")
+                encoding_space = (readout, receivers, phase_factor, objects, total_steps // phase_factor, repetitions)
+                acquired = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 4, 3, 5, 1))
+                acquired = np.reshape(acquired, (readout, total_steps, objects, repetitions, receivers), order="F")
+                idx1 = self._gen_step_indices(steps1, phase, axis_label="phase1")
+                k_space = np.zeros((readout, phase, objects, repetitions, receivers), dtype=data.dtype)
+                k_space[:, idx1, :, :, :] = acquired
+                return self._reorder_objects(k_space)
+
+        if phase % phase_factor:
+            raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {phase} phase-encode steps of {self._dataset.path}")
+        encoding_space = (readout, receivers, phase_factor, objects, phase // phase_factor, repetitions)
         if data.size != int(np.prod(encoding_space)):
             raise InvalidDataset(
                 f"rawdata contains {data.size} complex samples but Cartesian layout {encoding_space} requires {int(np.prod(encoding_space))} for {self._dataset.path}"
             )
-
-        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), permute)
-        k_space = np.reshape(k_space, k_space_shape, order="F")
+        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 4, 3, 5, 1))
+        k_space = np.reshape(k_space, (readout, phase, objects, repetitions, receivers), order="F")
         k_space = self._reorder_phase_lines(k_space)
-        k_space = self._reorder_objects(k_space)
-        axes = (
-            (BART_READ_DIM, BART_PHS1_DIM, BART_SLICE_DIM, BART_TIME_DIM, BART_COIL_DIM)
-            if encoded_dim == 2
-            else (BART_READ_DIM, BART_PHS1_DIM, BART_PHS2_DIM, BART_TIME_DIM, BART_COIL_DIM)
-        )
-        return self._as_bart(k_space, axes) if bart else k_space
+        return self._reorder_objects(k_space)
+
+    def _cartesian_3d_k_space(self, data, readout, phase, partitions, *, receivers, repetitions):
+        gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+        gen_steps2 = self._dataset._parameter_value("PVM_EncGenSteps2")
+        if gen_steps1 is not None and gen_steps2 is not None:
+            steps1 = np.atleast_1d(gen_steps1).astype(int)
+            steps2 = np.atleast_1d(gen_steps2).astype(int)
+            total_steps = steps1.size
+            if total_steps > 0 and steps2.size == total_steps and data.size == readout * receivers * total_steps * repetitions:
+                idx1 = self._gen_step_indices(steps1, phase, axis_label="phase1")
+                idx2 = self._gen_step_indices(steps2, partitions, axis_label="phase2")
+                # Spec 4.2 / 14.4: generalized 3-D encoding (elliptical, CS, or custom
+                # ky-kz ordering) stores total_steps readouts per repetition, indexed by
+                # paired (PVM_EncGenSteps1[s], PVM_EncGenSteps2[s]).
+                acquired = np.transpose(np.reshape(data, (readout, receivers, total_steps, repetitions), order="F"), (0, 2, 3, 1))
+                k_space = np.zeros((readout, phase, partitions, repetitions, receivers), dtype=data.dtype)
+                k_space[:, idx1, idx2, :, :] = acquired
+                return k_space
+
+        encoding_space = (readout, receivers, phase, partitions, repetitions)
+        if data.size != int(np.prod(encoding_space)):
+            raise InvalidDataset(
+                f"rawdata contains {data.size} complex samples but Cartesian layout {encoding_space} requires {int(np.prod(encoding_space))} for {self._dataset.path}"
+            )
+        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 3, 4, 1))
+        k_space = np.reshape(k_space, (readout, phase, partitions, repetitions, receivers), order="F")
+        return self._reorder_phase_lines(k_space)
 
     def _self_gated_k_space(self, data, readout, phase, *, receivers, objects, repetitions):
         """Arrange retrospectively gated Cartesian data before cine binning."""
@@ -780,13 +841,25 @@ class SchemaRawdata(Schema):
         )
 
     def _reorder_phase_lines(self, data):
-        steps = self._dataset._parameter_value("PVM_EncSteps1")
-        if steps is None:
-            return data
-        indices = np.argsort(np.atleast_1d(steps))
-        if indices.size != data.shape[1]:
-            raise InvalidDataset(f"phase-encode reorder length {indices.size} does not match k-space axis length {data.shape[1]} for {self._dataset.path}")
-        return np.take(data, indices, axis=1)
+        steps1 = self._dataset._parameter_value("PVM_EncSteps1")
+        if steps1 is None and self._dataset._parameter_value("ACQ_dim") == 2:
+            gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+            if gen_steps1 is not None and np.atleast_1d(gen_steps1).size == data.shape[1]:
+                steps1 = gen_steps1
+        if steps1 is not None:
+            indices = np.argsort(np.atleast_1d(steps1))
+            if indices.size != data.shape[1]:
+                raise InvalidDataset(f"phase-encode reorder length {indices.size} does not match k-space axis length {data.shape[1]} for {self._dataset.path}")
+            data = np.take(data, indices, axis=1)
+
+        if self._dataset._parameter_value("ACQ_dim") == 3 and data.ndim >= 3:
+            steps2 = self._dataset._parameter_value("PVM_EncSteps2")
+            if steps2 is not None:
+                indices = np.argsort(np.atleast_1d(steps2))
+                if indices.size != data.shape[2]:
+                    raise InvalidDataset(f"partition-encode reorder length {indices.size} does not match k-space axis length {data.shape[2]} for {self._dataset.path}")
+                data = np.take(data, indices, axis=2)
+        return data
 
     def _reorder_objects(self, data):
         if self._dataset._parameter_value("ACQ_dim") != 2 or data.ndim != 5:
@@ -865,7 +938,7 @@ class Schema2dseq(Schema):
         frames = layouts.get("frame_index", range(data.shape[-1]))
         out = None
         for position, frame in enumerate(frames):
-            value = int(transposition[frame]) if frame < transposition.size else 0
+            value = int(transposition[0]) if transposition.size == 1 else (int(transposition[frame]) if frame < transposition.size else 0)
             if value == 0:
                 continue
             first, second = (0, core_dim - 1) if value >= core_dim else (value - 1, value)
@@ -903,16 +976,25 @@ class Schema2dseq(Schema):
                 return axis
         return None
 
+    def _is_disk_reverse_slice_order(self):
+        value = self._dataset._parameter_value("VisuCoreDiskSliceOrder")
+        if value is None:
+            return False
+        values = np.atleast_1d(value).reshape(-1)
+        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+
     def _apply_disk_slice_order(self, data):
-        disk_order = str(self._dataset._parameter_value("VisuCoreDiskSliceOrder", "")).lower()
-        if disk_order != "disk_reverse_slice_order":
+        if not self._is_disk_reverse_slice_order():
             return data
 
-        axis = self._frame_group_axis("FG_SLICE")
-        if axis is None and getattr(self._dataset, "encoded_dim", None) == 3:
-            # A 3-D VisuCore volume stores slices in its third encoded
-            # dimension; it does not need an FG_SLICE frame group.
+        if getattr(self._dataset, "encoded_dim", None) == 3:
+            # Spec 1.3 / 7.2: a 3-D VisuCore volume stores slices in its third
+            # encoded dimension. Check this before FG_SLICE because multi-package
+            # 3-D datasets (e.g. OrthoReformating) also use FG_SLICE to index
+            # separate 3-D volumes.
             axis = 2
+        else:
+            axis = self._frame_group_axis("FG_SLICE")
         if axis is None or axis >= data.ndim:
             warnings.warn(
                 f"VisuCoreDiskSliceOrder requests reversed slices but no slice axis is identifiable for {getattr(self._dataset, 'path', '<unknown>')}; leaving order unchanged",
@@ -985,14 +1067,13 @@ class Schema2dseq(Schema):
         # get a float copy of the data array
         data = data.astype(float)
 
-        slope = self._dataset.slope if "mask" not in layouts else self._dataset.slope[layouts["mask"].flatten(order="F")]
-        offset = self._dataset.offset if "mask" not in layouts else self._dataset.offset[layouts["mask"].flatten(order="F")]
-
-        # spec 7.4: a parameter that is not frame-group dependent may carry a
-        # single value, which then applies to every frame
-        frames = data.shape[-1]
-        slope = np.broadcast_to(np.atleast_1d(slope), (frames,)) if np.atleast_1d(slope).size == 1 else slope
-        offset = np.broadcast_to(np.atleast_1d(offset), (frames,)) if np.atleast_1d(offset).size == 1 else offset
+        total_frames = int(self._dataset.shape_frames[0]) if "mask" in layouts else data.shape[-1]
+        slope = self._expand_frame_scale(self._dataset.slope, total_frames)
+        offset = self._expand_frame_scale(self._dataset.offset, total_frames)
+        if "mask" in layouts:
+            flat_mask = layouts["mask"].flatten(order="F")
+            slope = slope[flat_mask]
+            offset = offset[flat_mask]
 
         for frame in range(data.shape[-1]):
             if dir == "FW":
@@ -1009,6 +1090,23 @@ class Schema2dseq(Schema):
                 data = np.clip(data, dtype_limits.min, dtype_limits.max)
 
         return data
+
+    def _expand_frame_scale(self, values, total_frames):
+        """Broadcast scalar or half-length (complex RECO fallback) scaling arrays to total_frames."""
+        arr = np.atleast_1d(values)
+        if arr.size == 1:
+            return np.broadcast_to(arr, (total_frames,))
+        if arr.size * 2 == total_frames:
+            image_type = np.atleast_1d(self._dataset._parameter_value("RECO_image_type", []))
+            is_complex = (
+                self._frame_group_axis("FG_COMPLEX") is not None
+                or getattr(self._dataset, "_combined_complex_axis", None) is not None
+                or any("COMPLEX_IMAGE" in str(value).upper() for value in image_type)
+            )
+            if is_complex:
+                # Spec 3.4 / 6.11: real frames first, then imaginary frames with matching scaling
+                return np.concatenate((arr, arr))
+        return arr
 
     def _frames_to_framegroups(self, data, layouts, mask=None):
         """
@@ -1041,6 +1139,35 @@ class Schema2dseq(Schema):
     Random access
     """
 
+    def _map_ra_disk_slice_order(self, slice_):
+        """Map requested logical FG_SLICE indices into disk order when slices are stored reversed."""
+        if not self._is_disk_reverse_slice_order() or getattr(self._dataset, "encoded_dim", None) == 3:
+            return slice_, None
+        axis = self._frame_group_axis("FG_SLICE")
+        if axis is None or axis >= len(slice_):
+            return slice_, None
+
+        size = self.layouts["shape_final"][axis]
+        sel = slice_[axis]
+        mapped = list(slice_)
+        if isinstance(sel, (int, np.integer)):
+            index = int(sel) + size if sel < 0 else int(sel)
+            mapped[axis] = size - 1 - index
+            return tuple(mapped), None
+        if isinstance(sel, slice):
+            logical = range(*sel.indices(size))
+            if not logical:
+                return slice_, None
+            if sel.step in (None, 1):
+                mapped[axis] = slice(size - logical[-1] - 1, size - logical[0], 1)
+                return tuple(mapped), None
+            disk_indices = [size - 1 - idx for idx in logical]
+            dmin, dmax = min(disk_indices), max(disk_indices)
+            mapped[axis] = slice(dmin, dmax + 1, 1)
+            base_logical = size - 1 - dmax
+            return tuple(mapped), (axis, [idx - base_logical for idx in logical])
+        return slice_, None
+
     def ra(self, slice_):
         """
         Random access to the data matrix.
@@ -1049,8 +1176,8 @@ class Schema2dseq(Schema):
         :return: Selected subset of the data.
         :rtype: np.ndarray
         """
-
-        layouts, layouts_ra = self._get_ra_layouts(slice_)
+        disk_slice, post_fg_select = self._map_ra_disk_slice_order(slice_)
+        layouts, layouts_ra = self._get_ra_layouts(disk_slice)
 
         array_ra = np.zeros(layouts_ra["shape_storage"], dtype=self._dataset.numpy_dtype)
 
@@ -1061,13 +1188,20 @@ class Schema2dseq(Schema):
 
         array_ra = self.deserialize(array_ra, layouts_ra)
 
+        if post_fg_select is not None:
+            axis, take_indices = post_fg_select
+            combined_axis = getattr(self._dataset, "_combined_complex_axis", None)
+            if combined_axis is not None and combined_axis < axis:
+                axis -= 1
+            array_ra = np.take(array_ra, take_indices, axis=axis)
+
         # Frame-group selection above does not alter encoded dimensions.
         # Apply their requested selection after deserializing the selected
         # frames, preserving singleton axes for the final squeeze below.
         encoded_slice = tuple(slice(index, index + 1) if isinstance(index, int) else index for index in slice_[: self._dataset.encoded_dim])
         array_ra = array_ra[encoded_slice + (slice(None),) * (array_ra.ndim - self._dataset.encoded_dim)]
 
-        singletons = tuple(i for i, v in enumerate(slice_) if isinstance(v, int))
+        singletons = tuple(i for i, v in enumerate(slice_) if isinstance(v, (int, np.integer)))
 
         return np.squeeze(array_ra, axis=singletons)
 
