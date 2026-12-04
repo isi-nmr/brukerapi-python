@@ -1,0 +1,48 @@
+{
+  "subj_id": [
+    {
+      "cmd": "#SUBJECT_id",
+      "conditions": []
+    },
+    {
+      "cmd": "''",
+      "conditions": []
+    }
+  ],
+  "study_id": [
+    {
+      "cmd": "#SUBJECT_study_name",
+      "conditions": []
+    },
+    {
+      "cmd": "''",
+      "conditions": []
+    }
+  ],
+  "study_nr": [
+    {
+      "cmd": "#SUBJECT_study_nr",
+      "conditions": []
+    },
+    {
+      "cmd": "''",
+      "conditions": []
+    }
+  ],
+  "exp_id": [
+    {
+      "cmd": "@path.parent.name",
+      "conditions": []
+    },
+    {
+      "cmd": "''",
+      "conditions": []
+    }
+  ],
+  "id": [
+    {
+      "cmd": "'B0_{}_{}_{}'.format(@exp_id, @subj_id, @study_nr)",
+      "conditions": []
+    }
+  ]
+}
