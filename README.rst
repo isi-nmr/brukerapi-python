@@ -28,7 +28,7 @@ Load any **data set**:
 .. code-block:: python
 
     from brukerapi.dataset import Dataset
-    dataset = Dataset('{path}/2dseq')    # also supports fid, fid_proc.64, traj, and rawdata.jobN
+    dataset = Dataset('{path}/2dseq')    # also supports fid, ser, fid_proc.64, traj, and rawdata.jobN
     dataset.data                         # access data array
     dataset.get_value('VisuCoreSize')    # get a parameter value
 
@@ -175,12 +175,29 @@ Compatibility
 =============
 
 Tested releases are ParaVision 5.1, 6.0.1, 7.0.0, and PV360 3.x. Supported
-primary binaries are ``fid``, ``fid_proc.64``, ``2dseq``, ``traj``,
-``rawdata.jobN``, and named jobs declared by ``ACQ_jobs`` (for example,
-``rawdata.Navigator`` or ``rawdata.echoNavigator``). Known ``fid.spiral``,
-``fid.navFid``, and ``fid.orig`` files are exposed as auxiliary subdatasets of
-their parent ``fid``; they are not accepted as standalone primary datasets.
-TopSpin/NMR ``ser`` is intentionally unsupported.
+primary binaries are ``fid``, ``ser`` (TopSpin and PV360 ``pv2tsdata`` exports),
+``fid_proc.64``, ``fid_refscan.64``, ``2dseq``, ``traj``, ``rawdata.jobN``, and
+named jobs declared by ``ACQ_jobs`` (for example, ``rawdata.Navigator`` or
+``rawdata.echoNavigator``). Known ``fid.spiral``, ``fid.navFid``, and
+``fid.orig`` files are exposed as auxiliary subdatasets of their parent ``fid``;
+they are not accepted as standalone primary datasets.
+
+Spectroscopy files serve distinct roles across ParaVision and TopSpin workflows:
+
+* ``rawdata.job0`` / ``rawdata.Navigator`` (PV360 EXPNO): raw, uncombined and
+  unaccumulated acquisition jobs; PV360 spectroscopy jobs retain the digital
+  filter's uncompensated group delay (``ACQ_RxFilterInfo[j].groupDelay``).
+* ``fid`` (PV5.1–PV7 EXPNO, or TopSpin 1D): native ParaVision raw acquisition
+  stream (governed by ``acqp``/``method``), or a TopSpin 1D FID when ``acqus``
+  is present without ``acqp``.
+* ``pdata/<procno>/fid_proc.64`` and ``fid_refscan.64`` (PV360 3.0+ PROCNO):
+  channel-combined, processed 64-bit float spectroscopy FIDs and reference scans
+  with group delay removed and no 1 kB block padding.
+* ``pv2tsdata/<procno>/`` (``ser`` or ``fid`` with ``acqus``/``acqu2s``/``acqu3s``):
+  self-contained TopSpin exports (including PV360 3.0+ *Export To TopSpin*),
+  governed by ``DTYPA`` (``0`` = int32, ``1`` = float32, ``2`` = float64),
+  ``BYTORDA``, integer scaling ``NC`` (``2**NC``), and 1024-byte per-FID
+  zero-padding.
 
 Known pulse-program names use dedicated layouts. For custom sequences the
 reader also infers common acquisition families from metadata; callers can pass
