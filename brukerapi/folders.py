@@ -11,6 +11,7 @@ from .exceptions import (
     IncompleteDataset,
     InvalidDataset,
     InvalidJcampdxFile,
+    JcampdxFileError,
     JcampdxVersionError,
     NotADatasetDir,
     NotExperimentFolder,
@@ -61,11 +62,15 @@ class Folder:
         self.make_children_map()  # build lookup map after children exist
 
     def validate(self):
-        """Validate whether the given path exists an leads to a folder.
+        """Validate whether the given path exists and leads to a folder.
         :return:
         :raises :obj:`.NotADirectoryError`:
         """
-        if not self.path.is_dir() or not self.path.exists():
+        # Spec 1.3: .PvDatasets / .zip archives are traversed via zipfile.Path.
+        # In Python's stdlib zipfile.Path(zf) at the archive root returns
+        # is_dir() == True and exists() == False, while Path.is_dir() already
+        # requires existence for filesystem paths.
+        if not self.path.is_dir():
             raise NotADirectoryError
 
     def _set_dataset_state(self, passed):
@@ -249,7 +254,8 @@ class Folder:
                     else:
                         dataset = Dataset(path, **self._dataset_state)
                     children.append(dataset)
-                except InvalidDataset as error:
+                    continue
+                except (InvalidDataset, InvalidJcampdxFile, JcampdxFileError, JcampdxVersionError) as error:
                     warnings.warn(f"Skipping invalid dataset {path}: {error}", RuntimeWarning, stacklevel=2)
                     continue
                 except (UnsupportedDatasetType, IncompleteDataset, NotADatasetDir):
@@ -257,7 +263,7 @@ class Folder:
 
             try:
                 children.append(JCAMPDX(path, load=False))
-            except (InvalidJcampdxFile, JcampdxVersionError):
+            except (InvalidJcampdxFile, JcampdxFileError, JcampdxVersionError):
                 continue
 
         return children
