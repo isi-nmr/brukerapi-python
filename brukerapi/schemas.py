@@ -909,16 +909,25 @@ class Schema2dseq(Schema):
                 return axis
         return None
 
+    def _is_disk_reverse_slice_order(self):
+        value = self._dataset._parameter_value("VisuCoreDiskSliceOrder")
+        if value is None:
+            return False
+        values = np.atleast_1d(value).reshape(-1)
+        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+
     def _apply_disk_slice_order(self, data):
-        disk_order = str(self._dataset._parameter_value("VisuCoreDiskSliceOrder", "")).lower()
-        if disk_order != "disk_reverse_slice_order":
+        if not self._is_disk_reverse_slice_order():
             return data
 
-        axis = self._frame_group_axis("FG_SLICE")
-        if axis is None and getattr(self._dataset, "encoded_dim", None) == 3:
-            # A 3-D VisuCore volume stores slices in its third encoded
-            # dimension; it does not need an FG_SLICE frame group.
+        if getattr(self._dataset, "encoded_dim", None) == 3:
+            # Spec 1.3 / 7.2: a 3-D VisuCore volume stores slices in its third
+            # encoded dimension. Check this before FG_SLICE because multi-package
+            # 3-D datasets (e.g. OrthoReformating) also use FG_SLICE to index
+            # separate 3-D volumes.
             axis = 2
+        else:
+            axis = self._frame_group_axis("FG_SLICE")
         if axis is None or axis >= data.ndim:
             warnings.warn(
                 f"VisuCoreDiskSliceOrder requests reversed slices but no slice axis is identifiable for {getattr(self._dataset, 'path', '<unknown>')}; leaving order unchanged",
@@ -1063,6 +1072,35 @@ class Schema2dseq(Schema):
     Random access
     """
 
+    def _map_ra_disk_slice_order(self, slice_):
+        """Map requested logical FG_SLICE indices into disk order when slices are stored reversed."""
+        if not self._is_disk_reverse_slice_order() or getattr(self._dataset, "encoded_dim", None) == 3:
+            return slice_, None
+        axis = self._frame_group_axis("FG_SLICE")
+        if axis is None or axis >= len(slice_):
+            return slice_, None
+
+        size = self.layouts["shape_final"][axis]
+        sel = slice_[axis]
+        mapped = list(slice_)
+        if isinstance(sel, (int, np.integer)):
+            index = int(sel) + size if sel < 0 else int(sel)
+            mapped[axis] = size - 1 - index
+            return tuple(mapped), None
+        if isinstance(sel, slice):
+            logical = range(*sel.indices(size))
+            if not logical:
+                return slice_, None
+            if sel.step in (None, 1):
+                mapped[axis] = slice(size - logical[-1] - 1, size - logical[0], 1)
+                return tuple(mapped), None
+            disk_indices = [size - 1 - idx for idx in logical]
+            dmin, dmax = min(disk_indices), max(disk_indices)
+            mapped[axis] = slice(dmin, dmax + 1, 1)
+            base_logical = size - 1 - dmax
+            return tuple(mapped), (axis, [idx - base_logical for idx in logical])
+        return slice_, None
+
     def ra(self, slice_):
         """
         Random access to the data matrix.
@@ -1071,8 +1109,8 @@ class Schema2dseq(Schema):
         :return: Selected subset of the data.
         :rtype: np.ndarray
         """
-
-        layouts, layouts_ra = self._get_ra_layouts(slice_)
+        disk_slice, post_fg_select = self._map_ra_disk_slice_order(slice_)
+        layouts, layouts_ra = self._get_ra_layouts(disk_slice)
 
         array_ra = np.zeros(layouts_ra["shape_storage"], dtype=self._dataset.numpy_dtype)
 
@@ -1083,13 +1121,20 @@ class Schema2dseq(Schema):
 
         array_ra = self.deserialize(array_ra, layouts_ra)
 
+        if post_fg_select is not None:
+            axis, take_indices = post_fg_select
+            combined_axis = getattr(self._dataset, "_combined_complex_axis", None)
+            if combined_axis is not None and combined_axis < axis:
+                axis -= 1
+            array_ra = np.take(array_ra, take_indices, axis=axis)
+
         # Frame-group selection above does not alter encoded dimensions.
         # Apply their requested selection after deserializing the selected
         # frames, preserving singleton axes for the final squeeze below.
         encoded_slice = tuple(slice(index, index + 1) if isinstance(index, int) else index for index in slice_[: self._dataset.encoded_dim])
         array_ra = array_ra[encoded_slice + (slice(None),) * (array_ra.ndim - self._dataset.encoded_dim)]
 
-        singletons = tuple(i for i, v in enumerate(slice_) if isinstance(v, int))
+        singletons = tuple(i for i, v in enumerate(slice_) if isinstance(v, (int, np.integer)))
 
         return np.squeeze(array_ra, axis=singletons)
 
