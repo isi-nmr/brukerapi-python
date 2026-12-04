@@ -1049,11 +1049,12 @@ class JCAMPDX:
                 (trailing_comments if seen_end else pending_comments).append(line.rstrip("\r\n"))
                 continue
             if line.startswith("##"):
-                if line.startswith("##END="):
+                if line.startswith("##END=") or line.rstrip("\r\n").rstrip() == "##END":
                     seen_end = True
                     end_comments = pending_comments
-                else:
-                    comments_by_parameter.append(pending_comments)
+                    pending_comments = []
+                    continue
+                comments_by_parameter.append(pending_comments)
                 pending_comments = []
             # spec 2.2: the text inside <...> is free-form and may start a line
             # with `$$`, which is then data rather than a comment
@@ -1062,12 +1063,9 @@ class JCAMPDX:
             content_without_comments.append(line)
         content = "".join(content_without_comments)
 
-        # split into individual entries; spec 2.1 warns that a file may not end
-        # at ##END=, and dropping the last chunk unconditionally then loses a
-        # real parameter without a word
+        # split into individual entries; ##END / ##END= markers were already
+        # filtered above so parameters after ##END= stay aligned with comments
         content = _PARAMETER_RE.split(content)[1:]
-        if content and content[-1].startswith("END="):
-            content = content[:-1]
 
         # strip trailing EOL
         content = [_TRAILING_EOL_RE.sub("", x) for x in content]

@@ -772,3 +772,17 @@ def test_data_parameter_reshapes_many_xy_pairs_as_rows_and_round_trips(tmp_path)
     output = tmp_path / "spnam0.out"
     jcamp.write(output)
     assert np.array_equal(JCAMPDX(output)["XYPOINTS"].value, expected)
+
+
+def test_jcampdx_handles_bare_end_and_records_after_end(tmp_path):
+    """Spec 2.1: handle bare `##END` (without `=`) and records appearing after `##END=`."""
+    bare_end = tmp_path / "spnam2"
+    bare_end.write_text("##TITLE= Shape\n##JCAMP-DX= 5.00\n##DATA TYPE= Shape Data\n##XYPOINTS= (XY..XY)\n1.0, 0.0\n2.0, 90.0\n##END\n")
+    jcamp_bare = JCAMPDX(bare_end)
+    assert np.array_equal(jcamp_bare["XYPOINTS"].value, np.array([[1.0, 0.0], [2.0, 90.0]]))
+
+    post_end = tmp_path / "method"
+    post_end.write_text("##TITLE= Parameter List\n##JCAMPDX= 4.24\n##DATATYPE= Parameter Values\n##$FIRST=1\n$$ before end\n##END=\n##$AFTER_END=2\n")
+    jcamp_post = JCAMPDX(post_end)
+    assert jcamp_post["FIRST"].value == 1
+    assert jcamp_post["AFTER_END"].value == 2
