@@ -194,3 +194,134 @@ def test_3d_rawdata_to_kspace_reorders_second_phase_encode_axis(tmp_path):
     for sorted_i2, k2 in enumerate(np.sort(steps2)):
         for sorted_i1, k1 in enumerate(np.sort(steps1)):
             assert np.all(k_space[:, sorted_i1, sorted_i2, 0, 0].real == 100 * (k2 + 10) + (k1 + 10))
+
+
+def test_2d_generalized_cs_rawdata_scatters_into_phase_grid(tmp_path):
+    """Spec 4.2 / 14.4: 2-D compressed-sensing rawdata scatters PVM_EncGenSteps1 into a zero-filled phase grid."""
+    readout, phase, objects, phase_factor = 4, 8, 2, 2
+    # 4 of 8 phase lines acquired in non-monotonic order (CS factor 2), 2 slices interleaved.
+    gen_steps1 = np.array([0, -1, 2, -4])
+    total_steps = gen_steps1.size
+    scans = total_steps * objects
+    samples = np.zeros((2 * readout, 1, scans), dtype="<i4")
+    # Loop order: phase_factor -> objects -> groups (total_steps // phase_factor)
+    shot = 0
+    for group in range(total_steps // phase_factor):
+        for obj in range(objects):
+            for pf in range(phase_factor):
+                step_idx = group * phase_factor + pf
+                samples[0::2, 0, shot] = 1000 * (obj + 1) + (gen_steps1[step_idx] + 10)
+                shot += 1
+
+    experiment = tmp_path / "cs2d"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.7>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 2,
+            "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+            "ACQ_size": np.array([1024, 1]),
+            "ACQ_phase_factor": phase_factor,
+            "ACQ_obj_order": np.array([1, 0]),
+            "NI": objects,
+            "NR": 1,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * readout}, 1, 0, {scans}, 101, 50000, {scans}, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(
+        experiment / "method",
+        {
+            "PVM_EncNReceivers": 1,
+            "PVM_EncMatrix": np.array([readout, phase]),
+            "PVM_EncGenOpt": "Yes",
+            "PVM_EncCS": "Yes",
+            "PVM_EncGenTotalSteps": total_steps,
+            "PVM_EncGenSteps1": gen_steps1,
+        },
+    )
+    write_binary(experiment / "rawdata.job0", samples, np.dtype("<i4"))
+
+    dataset = Dataset(experiment / "rawdata.job0")
+    k_space = dataset.to_kspace()
+    assert k_space.shape == (readout, phase, objects, 1, 1)
+    sampled_bins = set((gen_steps1 + phase // 2).tolist())
+    for k_bin in range(phase):
+        if k_bin in sampled_bins:
+            signed_k = k_bin - phase // 2
+            # ACQ_obj_order=[1, 0] swaps acquired object 0 -> slice 1 and object 1 -> slice 0
+            assert np.all(k_space[:, k_bin, 0, 0, 0].real == 2000 + (signed_k + 10))
+            assert np.all(k_space[:, k_bin, 1, 0, 0].real == 1000 + (signed_k + 10))
+        else:
+            assert np.all(k_space[:, k_bin, :, :, :] == 0)
+
+    bart = dataset.to_kspace(bart=True)
+    assert bart.ndim == 16
+    assert bart.shape[0] == readout
+    assert bart.shape[1] == phase
+
+
+def test_3d_generalized_elliptical_and_cs_rawdata_scatters_into_3d_grid(tmp_path):
+    """Spec 4.2 / 14.4: 3-D elliptical / CS rawdata scatters (PVM_EncGenSteps1, PVM_EncGenSteps2)
+    into a zero-filled (readout, phase, partition, repetition, channel) k-space grid."""
+    readout, phase, partitions, reps, receivers = 4, 6, 5, 2, 2
+    # Odd partition count (5 -> [-2..2]) and undersampled (5 of 30 (ky, kz) lines).
+    gen_steps1 = np.array([-3, 0, 2, -1, 1])
+    gen_steps2 = np.array([-2, 0, 2, 1, -1])
+    total_steps = gen_steps1.size
+    scans = total_steps * reps
+    samples = np.zeros((2 * readout, receivers, scans), dtype="<i4")
+    for rep in range(reps):
+        for step in range(total_steps):
+            shot = rep * total_steps + step
+            for ch in range(receivers):
+                samples[0::2, ch, shot] = 10000 * (rep + 1) + 1000 * (ch + 1) + 100 * (gen_steps2[step] + 5) + (gen_steps1[step] + 5)
+
+    experiment = tmp_path / "ell3d"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.7>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 3,
+            "ACQ_dim_desc": Verbatim("( 3 )\nSpatial Spatial Spatial"),
+            "ACQ_size": np.array([1024, 1, 1]),
+            "NI": 1,
+            "NR": reps,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * readout}, 1, 0, {scans}, 101, 50000, {scans}, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(
+        experiment / "method",
+        {
+            "PVM_EncNReceivers": receivers,
+            "PVM_EncMatrix": np.array([readout, phase, partitions]),
+            "PVM_EncGenOpt": "Yes",
+            "PVM_EncGenEllipse": "Yes",
+            "PVM_EncGenTotalSteps": total_steps,
+            "PVM_EncGenSteps1": gen_steps1,
+            "PVM_EncGenSteps2": gen_steps2,
+        },
+    )
+    write_binary(experiment / "rawdata.job0", samples, np.dtype("<i4"))
+
+    dataset = Dataset(experiment / "rawdata.job0")
+    k_space = dataset.to_kspace()
+    assert k_space.shape == (readout, phase, partitions, reps, receivers)
+    sampled = set(zip((gen_steps1 + phase // 2).tolist(), (gen_steps2 + partitions // 2).tolist()))
+    for i1 in range(phase):
+        for i2 in range(partitions):
+            if (i1, i2) in sampled:
+                k1, k2 = i1 - phase // 2, i2 - partitions // 2
+                for rep in range(reps):
+                    for ch in range(receivers):
+                        expected = 10000 * (rep + 1) + 1000 * (ch + 1) + 100 * (k2 + 5) + (k1 + 5)
+                        assert np.all(k_space[:, i1, i2, rep, ch].real == expected)
+            else:
+                assert np.all(k_space[:, i1, i2, :, :] == 0)
+
+    bart = dataset.to_kspace(bart=True)
+    assert bart.ndim == 16
+    assert (bart.shape[0], bart.shape[1], bart.shape[2], bart.shape[3], bart.shape[9]) == (readout, phase, partitions, receivers, reps)

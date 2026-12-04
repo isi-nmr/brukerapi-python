@@ -713,43 +713,106 @@ class SchemaRawdata(Schema):
             axes = (BART_READ_DIM, BART_PHS1_DIM, BART_TIME_DIM, BART_TIME2_DIM, BART_BATCH_DIM, BART_COIL_DIM)
             return self._as_bart(k_space, axes) if bart else k_space
 
+        if data.ndim != 3 or data.shape[0] != readout or data.shape[1] != receivers:
+            raise InvalidDataset(f"rawdata sample layout {data.shape} does not match Cartesian metadata (readout={readout}, receivers={receivers}) for {self._dataset.path}")
+
         if encoded_dim == 2:
-            # Spec 5.2, "Acquisition loop nesting (default)":
-            #   NS > ACQ_phase_factor > NSLICES > NI or NSLICES > NA
-            #     > ACQ_size[1]/ACQ_phase_factor > ACQ_size[1] > ACQ_size[2] > NAE > NR
-            # The object level sits INSIDE the phase-encode-group level, so the scan
-            # index runs object + NI*group, not phase + Nphase*object. This is the
-            # same nesting the fid path uses (properties_fid_core.json, CART_2D).
-            phase_factor = int(self._dataset._parameter_value("ACQ_phase_factor", 1)) or 1
-            if phase % phase_factor:
-                raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {phase} phase-encode steps of {self._dataset.path}")
-            encoding_space = (readout, receivers, phase_factor, objects, phase // phase_factor, repetitions)
-            permute = (0, 2, 4, 3, 5, 1)
-            k_space_shape = (readout, phase, objects, repetitions, receivers)
+            k_space = self._cartesian_2d_k_space(
+                data,
+                readout,
+                phase,
+                receivers=receivers,
+                objects=objects,
+                repetitions=repetitions,
+            )
+            axes = (BART_READ_DIM, BART_PHS1_DIM, BART_SLICE_DIM, BART_TIME_DIM, BART_COIL_DIM)
         else:
             if objects != 1:
                 raise UnknownAcqSchemeException(f"cannot establish a 3-D Cartesian rawdata layout with NI={objects} for {self._dataset.path}")
-            encoding_space = (readout, receivers, phase, matrix[2], repetitions)
-            permute = (0, 2, 3, 4, 1)
-            k_space_shape = (readout, phase, matrix[2], repetitions, receivers)
+            k_space = self._cartesian_3d_k_space(
+                data,
+                readout,
+                phase,
+                matrix[2],
+                receivers=receivers,
+                repetitions=repetitions,
+            )
+            axes = (BART_READ_DIM, BART_PHS1_DIM, BART_PHS2_DIM, BART_TIME_DIM, BART_COIL_DIM)
+        return self._as_bart(k_space, axes) if bart else k_space
 
-        if data.ndim != 3 or data.shape[0] != readout or data.shape[1] != receivers:
-            raise InvalidDataset(f"rawdata sample layout {data.shape} does not match Cartesian metadata (readout={readout}, receivers={receivers}) for {self._dataset.path}")
+    def _gen_step_indices(self, steps, axis_size, *, axis_label):
+        """Convert signed ``PVM_EncGenSteps*`` indices to zero-based grid indices in ``[0, axis_size)``."""
+        steps = np.atleast_1d(steps).astype(int)
+        centered = steps + axis_size // 2
+        if centered.size == 0 or (centered.min() >= 0 and centered.max() < axis_size):
+            return centered
+        if int(steps.max() - steps.min()) < axis_size:
+            return steps - int(steps.min())
+        raise InvalidDataset(f"generalized {axis_label} encoding range [{int(steps.min())}..{int(steps.max())}] does not fit axis size {axis_size} for {self._dataset.path}")
+
+    def _cartesian_2d_k_space(self, data, readout, phase, *, receivers, objects, repetitions):
+        # Spec 5.2, "Acquisition loop nesting (default)":
+        #   NS > ACQ_phase_factor > NSLICES > NI or NSLICES > NA
+        #     > ACQ_size[1]/ACQ_phase_factor > ACQ_size[1] > ACQ_size[2] > NAE > NR
+        # The object level sits INSIDE the phase-encode-group level, so the scan
+        # index runs object + NI*group, not phase + Nphase*object. This is the
+        # same nesting the fid path uses (properties_fid_core.json, CART_2D).
+        phase_factor = int(self._dataset._parameter_value("ACQ_phase_factor", 1)) or 1
+        dense_size = readout * receivers * phase * objects * repetitions
+
+        gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+        if data.size != dense_size and gen_steps1 is not None:
+            steps1 = np.atleast_1d(gen_steps1).astype(int)
+            total_steps = steps1.size
+            if 0 < total_steps < phase and data.size == readout * receivers * total_steps * objects * repetitions:
+                if total_steps % phase_factor:
+                    raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {total_steps} generalized phase-encode steps of {self._dataset.path}")
+                encoding_space = (readout, receivers, phase_factor, objects, total_steps // phase_factor, repetitions)
+                acquired = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 4, 3, 5, 1))
+                acquired = np.reshape(acquired, (readout, total_steps, objects, repetitions, receivers), order="F")
+                idx1 = self._gen_step_indices(steps1, phase, axis_label="phase1")
+                k_space = np.zeros((readout, phase, objects, repetitions, receivers), dtype=data.dtype)
+                k_space[:, idx1, :, :, :] = acquired
+                return self._reorder_objects(k_space)
+
+        if phase % phase_factor:
+            raise UnknownAcqSchemeException(f"ACQ_phase_factor={phase_factor} does not divide the {phase} phase-encode steps of {self._dataset.path}")
+        encoding_space = (readout, receivers, phase_factor, objects, phase // phase_factor, repetitions)
         if data.size != int(np.prod(encoding_space)):
             raise InvalidDataset(
                 f"rawdata contains {data.size} complex samples but Cartesian layout {encoding_space} requires {int(np.prod(encoding_space))} for {self._dataset.path}"
             )
-
-        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), permute)
-        k_space = np.reshape(k_space, k_space_shape, order="F")
+        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 4, 3, 5, 1))
+        k_space = np.reshape(k_space, (readout, phase, objects, repetitions, receivers), order="F")
         k_space = self._reorder_phase_lines(k_space)
-        k_space = self._reorder_objects(k_space)
-        axes = (
-            (BART_READ_DIM, BART_PHS1_DIM, BART_SLICE_DIM, BART_TIME_DIM, BART_COIL_DIM)
-            if encoded_dim == 2
-            else (BART_READ_DIM, BART_PHS1_DIM, BART_PHS2_DIM, BART_TIME_DIM, BART_COIL_DIM)
-        )
-        return self._as_bart(k_space, axes) if bart else k_space
+        return self._reorder_objects(k_space)
+
+    def _cartesian_3d_k_space(self, data, readout, phase, partitions, *, receivers, repetitions):
+        gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+        gen_steps2 = self._dataset._parameter_value("PVM_EncGenSteps2")
+        if gen_steps1 is not None and gen_steps2 is not None:
+            steps1 = np.atleast_1d(gen_steps1).astype(int)
+            steps2 = np.atleast_1d(gen_steps2).astype(int)
+            total_steps = steps1.size
+            if total_steps > 0 and steps2.size == total_steps and data.size == readout * receivers * total_steps * repetitions:
+                idx1 = self._gen_step_indices(steps1, phase, axis_label="phase1")
+                idx2 = self._gen_step_indices(steps2, partitions, axis_label="phase2")
+                # Spec 4.2 / 14.4: generalized 3-D encoding (elliptical, CS, or custom
+                # ky-kz ordering) stores total_steps readouts per repetition, indexed by
+                # paired (PVM_EncGenSteps1[s], PVM_EncGenSteps2[s]).
+                acquired = np.transpose(np.reshape(data, (readout, receivers, total_steps, repetitions), order="F"), (0, 2, 3, 1))
+                k_space = np.zeros((readout, phase, partitions, repetitions, receivers), dtype=data.dtype)
+                k_space[:, idx1, idx2, :, :] = acquired
+                return k_space
+
+        encoding_space = (readout, receivers, phase, partitions, repetitions)
+        if data.size != int(np.prod(encoding_space)):
+            raise InvalidDataset(
+                f"rawdata contains {data.size} complex samples but Cartesian layout {encoding_space} requires {int(np.prod(encoding_space))} for {self._dataset.path}"
+            )
+        k_space = np.transpose(np.reshape(data, encoding_space, order="F"), (0, 2, 3, 4, 1))
+        k_space = np.reshape(k_space, (readout, phase, partitions, repetitions, receivers), order="F")
+        return self._reorder_phase_lines(k_space)
 
     def _self_gated_k_space(self, data, readout, phase, *, receivers, objects, repetitions):
         """Arrange retrospectively gated Cartesian data before cine binning."""
@@ -779,6 +842,10 @@ class SchemaRawdata(Schema):
 
     def _reorder_phase_lines(self, data):
         steps1 = self._dataset._parameter_value("PVM_EncSteps1")
+        if steps1 is None and self._dataset._parameter_value("ACQ_dim") == 2:
+            gen_steps1 = self._dataset._parameter_value("PVM_EncGenSteps1")
+            if gen_steps1 is not None and np.atleast_1d(gen_steps1).size == data.shape[1]:
+                steps1 = gen_steps1
         if steps1 is not None:
             indices = np.argsort(np.atleast_1d(steps1))
             if indices.size != data.shape[1]:
