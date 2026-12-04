@@ -219,3 +219,32 @@ def test_study_get_dataset_still_raises_when_an_experiment_has_no_raw_data(tmp_p
 
     with pytest.raises(KeyError, match="fid"):
         Study(study).get_dataset("26")
+
+
+def test_processing_and_study_discover_fid_proc_and_fid_refscan_by_default(tmp_path):
+    """Spec 3.5: PV360 3.0+ spectroscopy PROCNOs store fid_proc.64 and fid_refscan.64
+    alongside visu_pars; Folder, Study, and Processing discover them by default."""
+    study_dir = tmp_path / "study"
+    exp_dir = study_dir / "1"
+    proc_dir = exp_dir / "pdata" / "1"
+    write_jcampdx(study_dir / "subject", {"SUBJECT_id": ["<mrs>"], "SUBJECT_study_nr": 1})
+    write_jcampdx(exp_dir / "acqp", {"ACQ_sw_version": ["<PV-360.3.6>"], "BYTORDA": "little"})
+    write_jcampdx(exp_dir / "method", {"PVM_SpecMatrix": np.array([4]), "PVM_EncNReceivers": 1})
+    write_jcampdx(proc_dir / "visu_pars", {"VisuCreatorVersion": ["<360.3.6>"]})
+
+    vals = np.arange(8, dtype="<f8")
+    write_binary(proc_dir / "fid_proc.64", vals, np.dtype("<f8"))
+    write_binary(proc_dir / "fid_refscan.64", vals * 2.0, np.dtype("<f8"))
+    (proc_dir / "1r").write_bytes(b"\x00" * 16)
+
+    proc = Processing(proc_dir)
+    assert {ds.path.name for ds in proc.get_dataset_list()} == {"fid_proc.64", "fid_refscan.64"}
+
+    study = Study(study_dir)
+    assert {ds.path.name for ds in study.get_dataset_list_rec()} == {"fid_proc.64", "fid_refscan.64"}
+
+    # Round-trip export of fid_proc.64 into a standalone directory reloads cleanly.
+    out_dir = tmp_path / "exported"
+    proc["fid_proc.64"].write(out_dir / "fid_proc.64")
+    reloaded = Dataset(out_dir / "fid_proc.64")
+    assert np.array_equal(reloaded.data, proc["fid_proc.64"].data)

@@ -99,6 +99,7 @@ def test_dataset_rejects_nonprimary_and_unknown_subtypes(tmp_path, name):
     [
         ("fid", "fid", ""),
         ("fid_proc.64", "fid_proc", "64"),
+        ("fid_refscan.64", "fid_refscan", "64"),
         ("2dseq", "2dseq", ""),
         ("traj", "traj", ""),
         ("trajDC", "trajDC", ""),

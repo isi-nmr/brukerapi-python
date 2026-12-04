@@ -542,6 +542,17 @@ class Dataset:
         result.update(passed)
         self._state = result
 
+    def _resolve_parameter_path(self, file):
+        if file in RELATIVE_PATHS[self.type]:
+            rel = RELATIVE_PATHS[self.type][file]
+            path = traverse(self.path.parent, rel)
+            if not path.exists() and self.type in {"fid_proc", "fid_refscan"} and rel.startswith("../../"):
+                local = self.path.parent / file
+                if local.exists():
+                    return local
+            return path
+        return as_path(file)
+
     def _validate(self):
         """Validate Dataset
 
@@ -559,7 +570,7 @@ class Dataset:
         # Check whether all necessary JCAMP-DX files are present
         if self._state.get("load") >= LOAD_STAGES["parameters"]:
             for i in DEFAULT_STATES[self.type]["parameter_files"]:
-                param_path = traverse(self.path.parent, RELATIVE_PATHS[self.type][i])
+                param_path = self._resolve_parameter_path(i)
                 if i not in set(listdir(param_path.parent)):
                     raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
 
@@ -666,10 +677,7 @@ class Dataset:
             dataset["PVM_DwDir"].value
 
         """
-        if file in RELATIVE_PATHS[self.type]:
-            path = traverse(self.path.parent, RELATIVE_PATHS[self.type][file])
-        else:
-            path = as_path(file)
+        path = self._resolve_parameter_path(file)
 
         if not hasattr(self, "_parameters") or self._parameters is None:
             self._parameters = {path.name: JCAMPDX(path)}

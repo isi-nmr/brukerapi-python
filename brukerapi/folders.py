@@ -48,7 +48,7 @@ class Folder:
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["fid", "2dseq", "rawdata"]
+            dataset_index = ["fid", "2dseq", "rawdata", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
 
@@ -362,7 +362,7 @@ class Study(Folder):
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["fid", "2dseq", "rawdata"]
+            dataset_index = ["fid", "2dseq", "rawdata", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
         self.validate()
@@ -493,7 +493,7 @@ class Processing(Folder):
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["2dseq"]
+            dataset_index = ["2dseq", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
         self.validate()
