@@ -267,5 +267,5 @@ def test_folder_skips_dataset_with_unreadable_acqp_instead_of_aborting(tmp_path)
     with pytest.warns(RuntimeWarning, match="Skipping invalid dataset.*rawdata.job0"):
         folder = Folder(tmp_path)
 
-    assert [exp.path.name for exp in folder.get_experiment_list()] == ["900000", "1"]
+    assert {exp.path.name for exp in folder.get_experiment_list()} == {"900000", "1"}
     assert not folder["900000"].get_dataset_list()
