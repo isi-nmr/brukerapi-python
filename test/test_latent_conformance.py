@@ -380,3 +380,37 @@ def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     assert dataset.channels == receivers
     # spec 3.1: the per-scan block holds every active channel's samples
     assert dataset.acq_length == 2 * points * receivers
+
+
+def test_2dseq_float32_serialize_preserves_fractional_values(tmp_path):
+    """Spec 3.4 / 6.10: _32BIT_FLOAT 2dseq serialization must not round to integers."""
+    pixels = np.array([[0.125, 1.75], [-2.375, 42.625]], dtype="<f4")
+    slope, offset = 2.5, -1.25
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.6>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 1,
+            "VisuCoreWordType": "_32BIT_FLOAT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.array([slope]),
+            "VisuCoreDataOffs": np.array([offset]),
+        },
+    )
+    write_binary(proc / "2dseq", pixels, np.dtype("<f4"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert np.allclose(dataset.data[..., 0], pixels * slope + offset)
+
+    out_path = tmp_path / "out" / "2dseq"
+    out_path.parent.mkdir()
+    dataset.write(out_path)
+    reloaded = Dataset(out_path)
+    assert np.allclose(reloaded.data, dataset.data, atol=1e-6)
+    assert np.array_equal(np.fromfile(out_path, dtype="<f4").reshape((2, 2), order="F"), pixels)
