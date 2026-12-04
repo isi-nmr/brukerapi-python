@@ -148,3 +148,41 @@ def test_to_kspace_nests_the_object_loop_inside_the_phase_loop(tmp_path):
     for obj in range(objects):
         for group in range(phase):
             assert np.all(k_space[:, group, obj, 0, 0].real == 1000 * obj + group)
+
+
+@pytest.mark.parametrize("encoded_dim", [2, 3])
+def test_to_kspace_accepts_inferred_cartesian_rawdata_schemes(tmp_path, encoded_dim):
+    """Spec 3.3 / 14.6: rawdata jobs whose ACQ_size matches PVM_EncMatrix infer
+    CART_2D / CART_3D and must not be rejected by SchemaRawdata.to_kspace()."""
+    readout, phase, partitions = 4, 3, 2
+    matrix = np.array([readout, phase] if encoded_dim == 2 else [readout, phase, partitions])
+    acq_size = np.array([2 * readout, phase] if encoded_dim == 2 else [2 * readout, phase, partitions])
+    scans = phase if encoded_dim == 2 else phase * partitions
+    samples = np.arange(1, 2 * readout * scans + 1, dtype="<i4").reshape((2 * readout, 1, scans), order="F")
+
+    experiment = tmp_path / f"cart_{encoded_dim}d"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-7.0.0>"],
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": encoded_dim,
+            "ACQ_dim_desc": Verbatim(f"( {encoded_dim} )\n" + " ".join(["Spatial"] * encoded_dim)),
+            "ACQ_size": acq_size,
+            "ACQ_phase_factor": 1,
+            "NI": 1,
+            "NR": 1,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * readout}, 1, 0, {scans}, 101, 50000, 0, {scans})"),
+        },
+    )
+    write_jcampdx(experiment / "method", {"PVM_EncNReceivers": 1, "PVM_EncMatrix": matrix})
+    write_binary(experiment / "rawdata.job0", samples, np.dtype("<i4"))
+
+    dataset = Dataset(experiment / "rawdata.job0")
+    assert dataset._infer_scheme_id() == f"CART_{encoded_dim}D"
+
+    k_space = dataset.to_kspace()
+    expected_shape = (readout, phase, 1, 1, 1) if encoded_dim == 2 else (readout, phase, partitions, 1, 1)
+    assert k_space.shape == expected_shape
+    assert k_space.size == readout * scans

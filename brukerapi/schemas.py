@@ -687,9 +687,9 @@ class SchemaRawdata(Schema):
             data = self._dataset._data
 
         scheme_id = self._dataset._infer_scheme_id()
-        if scheme_id is not None:
+        if scheme_id not in (None, "CART_2D", "CART_3D"):
             raise UnknownAcqSchemeException(
-                f"rawdata-to-k-space is currently supported only for Cartesian PV-360 jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
+                f"rawdata-to-k-space is currently supported only for Cartesian rawdata jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
             )
 
         encoded_dim = self._dataset._parameter_value("ACQ_dim")
