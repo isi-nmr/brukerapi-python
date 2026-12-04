@@ -862,15 +862,17 @@ class Dataset:
         pulprog = str(self._parameter_value("PULPROG", "")).upper()
         method = str(self._parameter_value("Method", "")).upper()
         family = f"{pulprog} {method}"
+        traversal = str(self._parameter_value("VisuAcqKSpaceTraversal", ""))
+        is_epi = str(self._parameter_value("VisuAcqIsEpiSequence", "")).casefold() == "yes"
 
-        if "SPIRAL" in family or self._parameter_value("PVM_SpiralNbOfInterleaves") is not None:
+        if "SPIRAL" in family or self._parameter_value("PVM_SpiralNbOfInterleaves") is not None or traversal == "SpiralTraversal":
             return "SPIRAL"
         if "ZTE" in family:
             return "ZTE"
 
         n_projections = self._parameter_value("NPro")
         if self.type == "traj":
-            return "RADIAL" if n_projections is not None and int(n_projections) > 0 else None
+            return "RADIAL" if traversal == "RadialTraversal" or (n_projections is not None and int(n_projections) > 0) else None
 
         if "CSI" in family:
             return "CSI"
@@ -878,14 +880,16 @@ class Dataset:
             return "FIELD_MAP"
         if "DTIEPI" in family or "EPSI" in family:
             return "dEPI"
-        if "EPI" in family:
+        if "EPI" in family or is_epi:
             return "EPI"
         dim = self._parameter_value("ACQ_dim")
         descriptions = np.atleast_1d(self._parameter_value("ACQ_dim_desc", [])).tolist()
-        if descriptions and descriptions[0] == "Spectroscopic":
-            return "SPECTROSCOPY" if int(dim) == 1 else "CSI"
+        if any(str(description) == "Spectroscopic" for description in descriptions):
+            return "SPECTROSCOPY" if dim is not None and int(dim) == 1 else "CSI"
 
-        if n_projections is not None and int(n_projections) > 0 and ((self.path.parent / "traj").exists() or "RADIAL" in family or "UTE" in family):
+        if traversal == "RadialTraversal" or (
+            n_projections is not None and int(n_projections) > 0 and ((self.path.parent / "traj").exists() or "RADIAL" in family or "UTE" in family)
+        ):
             return "RADIAL"
 
         acq_size = np.atleast_1d(self._parameter_value("ACQ_size", []))
@@ -895,6 +899,9 @@ class Dataset:
             phase_matches = np.array_equal(acq_size[1:dim], enc_matrix[1:dim])
             if read_matches and phase_matches:
                 return f"CART_{dim}D"
+
+        if traversal == "RectilinearTraversal" and dim in (2, 3):
+            return f"CART_{dim}D"
 
         return None
 

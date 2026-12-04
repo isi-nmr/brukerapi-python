@@ -1,7 +1,20 @@
 {
   "numpy_dtype": [
     {
-      "cmd": "np.dtype('f8')",
+      "cmd": "np.dtype('f8').newbyteorder('<')",
+      "conditions": [
+        "#BYTORDA=='little'"
+      ],
+      "comment": "spec 5.3: honor BYTORDA rather than assuming host byte order"
+    },
+    {
+      "cmd": "np.dtype('f8').newbyteorder('>')",
+      "conditions": [
+        "#BYTORDA=='big'"
+      ]
+    },
+    {
+      "cmd": "np.dtype('<f8')",
       "conditions": []
     }
   ],
