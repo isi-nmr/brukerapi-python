@@ -755,3 +755,20 @@ def test_topspin_inclusive_range_size_reshapes_to_inclusive_length(tmp_path):
 
     with pytest.raises(InvalidJcampdxFile, match="do not fill the declared size"):
         _ = jcamp["BADCOUNT"].value
+
+
+def test_data_parameter_reshapes_many_xy_pairs_as_rows_and_round_trips(tmp_path):
+    """Spec 2.1: `(XY..XY)` stores interleaved `(x_i, y_i)` pairs, one pair per row."""
+    path = tmp_path / "spnam0"
+    path.write_text("##TITLE= Shape Data\n##JCAMP-DX= 5.00\n##DATA TYPE= Shape Data\n##XYPOINTS= (XY..XY)\n10.0, 0.0\n20.0, 90.0\n30.0, 180.0\n40.0, 270.0\n##END=\n")
+    jcamp = JCAMPDX(path)
+    expected = np.array([[10.0, 0.0], [20.0, 90.0], [30.0, 180.0], [40.0, 270.0]])
+
+    parsed = jcamp["XYPOINTS"].value
+    assert parsed.shape == (4, 2)
+    assert np.array_equal(parsed, expected)
+
+    jcamp["XYPOINTS"].value = expected
+    output = tmp_path / "spnam0.out"
+    jcamp.write(output)
+    assert np.array_equal(JCAMPDX(output)["XYPOINTS"].value, expected)
