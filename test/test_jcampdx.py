@@ -786,3 +786,35 @@ def test_jcampdx_handles_bare_end_and_records_after_end(tmp_path):
     jcamp_post = JCAMPDX(post_end)
     assert jcamp_post["FIRST"].value == 1
     assert jcamp_post["AFTER_END"].value == 2
+
+
+def test_load_parameter_strips_comment_lines_and_keeps_string_dollars(tmp_path):
+    """Spec 2.1/2.2: `$$` comment lines belong to no parameter, while `$$` inside `<...>` is data."""
+    path = tmp_path / "acqp"
+    path.write_text(
+        "##TITLE=Parameter List\n"
+        "##JCAMPDX=4.24\n"
+        "##DATATYPE=Parameter Values\n"
+        "##$ACQ_user_filter=No\n"
+        "$$ @vis= ACQ_user_filter ACQP\n"
+        "##$NOTE=( 64 )\n"
+        "<line1\n"
+        "$$ still string>\n"
+        "$$ trailing comment\n"
+        "##END=\n"
+    )
+
+    _, user_filter = JCAMPDX.load_parameter(path, "ACQ_user_filter")
+    assert user_filter.value == "No"
+
+    _, note = JCAMPDX.load_parameter(path, "NOTE")
+    assert note.value == "line1$$ still string"
+
+
+def test_run_length_expansion_does_not_expand_inside_angle_bracket_strings():
+    """Spec 2.2/2.3: `@N*(v)` inside `<...>` is literal string text, not RLE."""
+    parameter = GenericParameter("##$VALUES", "", "<note @3*(x)> @2*(1)", "5.0")
+    assert list(parameter.value) == ["note @3*(x)", "1", "1"]
+
+    nested_string = GenericParameter("##$VALUES", "", "@2*(<a @2*(b)>)", "5.0")
+    assert list(nested_string.value) == ["a @2*(b)", "a @2*(b)"]

@@ -642,6 +642,23 @@ class GenericParameter(Parameter):
         search_from = 0
 
         while match := marker.search(val_str, search_from):
+            # Spec 2.2/2.3: text inside <...> is literal string content, never
+            # a run-length encoding marker.
+            prefix_depth = 0
+            pos = 0
+            while pos < match.start():
+                if val_str[pos] == "\\" and pos + 1 < match.start() and val_str[pos + 1] in "<>":
+                    pos += 2
+                    continue
+                if val_str[pos] == "<":
+                    prefix_depth += 1
+                elif val_str[pos] == ">" and prefix_depth:
+                    prefix_depth -= 1
+                pos += 1
+            if prefix_depth:
+                search_from = match.end()
+                continue
+
             angle_depth = 0
             parenthesis_depth = 1
             index = match.end()
@@ -1003,7 +1020,16 @@ class JCAMPDX:
         if match is None:
             raise ParameterNotFound(key, path)
 
-        line = match.group().rstrip("\r\n")
+        cleaned_lines = []
+        angle_depth = 0
+        for raw_line in match.group().splitlines(keepends=True):
+            if raw_line.lstrip().startswith("$$") and not angle_depth:
+                continue
+            angle_depth += raw_line.count("<") - raw_line.count(">")
+            angle_depth = max(angle_depth, 0)
+            cleaned_lines.append(raw_line)
+
+        line = "".join(cleaned_lines).rstrip("\r\n")
         key, parameter = JCAMPDX.handle_jcampdx_line(line, None)
 
         return key, parameter
