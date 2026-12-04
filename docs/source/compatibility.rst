@@ -13,8 +13,9 @@ Dataset types
 
 Supported primary binary names are:
 
-* ``fid``
-* ``fid_proc.64``
+* ``fid`` (ParaVision ``acqp``/``method``, or TopSpin ``acqus``-only 1D FID)
+* ``ser`` (TopSpin multidimensional serial FIDs and PV360 ``pv2tsdata/<procno>/`` exports)
+* ``fid_proc.64`` and ``fid_refscan.64``
 * ``2dseq``
 * ``traj``
 * ``rawdata.jobN``
@@ -24,8 +25,36 @@ Supported primary binary names are:
 Unknown suffixes such as ``fid.npz`` and ``2dseq.json`` are rejected instead
 of being interpreted as scanner data. ``fid.spiral``, ``fid.navFid``, and
 ``fid.orig`` are auxiliary companions and are available through
-``dataset.fid_companions`` after loading the parent ``fid``. TopSpin/NMR
-``ser`` is intentionally not supported.
+``dataset.fid_companions`` after loading the parent ``fid``.
+
+Spectroscopy file roles
+-----------------------
+
+Bruker spectroscopy studies can contain several time-domain binaries at
+different processing stages (see ``FILE_FORMAT.md`` sections 3.1, 3.2, 3.5, and
+5.3):
+
+* ``rawdata.job0`` and ``rawdata.Navigator`` (PV360 EXPNO): raw, uncombined,
+  unaccumulated receiver streams. On PV360 spectroscopy, ``rawdata.job0`` still
+  carries the uncompensated digital-filter group delay recorded in
+  ``ACQ_RxFilterInfo[j].groupDelay``.
+* ``fid`` (PV5.1–PV7 EXPNO, or TopSpin 1D): raw acquisition data governed by
+  ``acqp``/``method`` on ParaVision, or a 1D TopSpin FID governed by ``acqus``
+  when ``acqp`` is absent (such as inside ``pv2tsdata/<procno>/`` or TopSpin NMR
+  experiments).
+* ``pdata/<procno>/fid_proc.64`` and ``pdata/<procno>/fid_refscan.64`` (PV360
+  3.0+ PROCNO): 64-bit IEEE float complex spectroscopy FIDs and water/reference
+  scans produced by ParaVision's reconstruction pipeline (channel-combined,
+  averaged, corrected for eddy-current/frequency drift and group delay, with no
+  1024-byte zero-padding).
+* ``pv2tsdata/<procno>/`` (``ser`` or ``fid``) and TopSpin exports: serial or 1D
+  FIDs governed by ``acqus`` (and ``acqu2s``/``acqu3s``/``acqu4s`` for indirect
+  dimensions). Each 1D FID is zero-padded to a 1024-byte boundary, with word
+  type from ``DTYPA`` (``0`` = int32 default when absent, ``1`` = float32,
+  ``2`` = float64), byte order from ``BYTORDA`` (``0`` = little, ``1`` = big),
+  and optional ``2**NC`` scaling applied to integer payloads (disable with
+  ``scale=False``). Note that ParaVision ``acqp``/``method`` files are not
+  copied into ``pv2tsdata/<procno>/``.
 
 Acquisition schemes
 -------------------

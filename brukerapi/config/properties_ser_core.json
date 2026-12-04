@@ -1,0 +1,47 @@
+{
+  "numpy_dtype": [
+    {
+      "cmd": "np.dtype('f8').newbyteorder('>' if str(#BYTORDA) in ('1', 'big') else '<')",
+      "conditions": ["int(#DTYPA)==2"],
+      "comment": "spec 3.2: TopSpin DTYPA=2 is 64-bit IEEE float (PV360 3.0+ pv2tsdata Export To TopSpin)"
+    },
+    {
+      "cmd": "np.dtype('f4').newbyteorder('>' if str(#BYTORDA) in ('1', 'big') else '<')",
+      "conditions": ["int(#DTYPA)==1"],
+      "comment": "spec 3.2: TopSpin DTYPA=1 is 32-bit IEEE float"
+    },
+    {
+      "cmd": "np.dtype('i4').newbyteorder('>' if str(#BYTORDA) in ('1', 'big') else '<')",
+      "conditions": ["int(#DTYPA)==0"],
+      "comment": "spec 3.2: TopSpin DTYPA=0 is 32-bit signed integer"
+    },
+    {
+      "cmd": "np.dtype('i4').newbyteorder('>' if str(#BYTORDA) in ('1', 'big') else '<')",
+      "conditions": [],
+      "comment": "spec 3.2: when DTYPA is absent in older XWIN-NMR/PV5-7 exports, default to 32-bit signed integer"
+    },
+    {
+      "cmd": "np.dtype('<i4')",
+      "conditions": []
+    }
+  ],
+  "shape_storage": [
+    {
+      "cmd": "(@topspin_block_words,) + @topspin_outer_shape",
+      "conditions": [],
+      "comment": "spec 3.2: each 1D FID starts at a 1024-byte boundary followed by acqu2s/acqu3s/acqu4s TD indirect dimensions"
+    }
+  ],
+  "shape_final": [
+    {
+      "cmd": "(int(#TD) // 2 if @topspin_is_quadrature else int(#TD),) + @topspin_outer_shape",
+      "conditions": []
+    }
+  ],
+  "dim_type": [
+    {
+      "cmd": "['sample'] + [f'indirect_{i + 1}' for i in range(len(@topspin_outer_shape))]",
+      "conditions": []
+    }
+  ]
+}
