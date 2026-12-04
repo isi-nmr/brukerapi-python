@@ -5840,26 +5840,38 @@
         "dim_type": [
             "k_space_encode_step_0",
             "k_space_encode_step_1",
-            "k_space_encode_step_2"
+            "k_space_encode_step_2",
+            "object",
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 3,
         "encoding_space": [
             2048,
+            1,
+            1,
             16,
-            16
+            16,
+            1
         ],
         "id": "FID_30_lego_phantom_3_2",
         "k_space": [
             2048,
             16,
-            16
+            16,
+            1,
+            1,
+            1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            3,
+            4,
+            2,
+            5,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "CSI",
@@ -5931,12 +5943,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 1,
         "encoding_space": [
             2048,
+            1,
             1,
             25
         ],
@@ -5944,13 +5958,15 @@
         "k_space": [
             2048,
             1,
-            25
+            25,
+            1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -5970,12 +5986,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 1,
         "encoding_space": [
             2048,
+            1,
             1,
             3
         ],
@@ -5983,13 +6001,15 @@
         "k_space": [
             2048,
             1,
-            3
+            3,
+            1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -6056,12 +6076,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 1,
         "encoding_space": [
             2048,
+            1,
             1,
             2
         ],
@@ -6069,13 +6091,15 @@
         "k_space": [
             2048,
             1,
-            2
+            2,
+            1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -6096,12 +6120,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 1,
         "encoding_space": [
             2048,
+            1,
             1,
             1
         ],
@@ -6109,13 +6135,15 @@
         "k_space": [
             2048,
             1,
+            1,
             1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -6135,12 +6163,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 6.240000000000003e-05,
         "encoded_dim": 1,
         "encoding_space": [
             2048,
+            1,
             1,
             1
         ],
@@ -6148,13 +6178,15 @@
         "k_space": [
             2048,
             1,
+            1,
             1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -6174,12 +6206,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 2e-05,
         "encoded_dim": 1,
         "encoding_space": [
             256,
+            1,
             12,
             1
         ],
@@ -6187,13 +6221,15 @@
         "k_space": [
             256,
             12,
+            1,
             1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
@@ -6214,12 +6250,14 @@
         "dim_type": [
             "k_space_encode_step_0",
             "object",
-            "repetition"
+            "repetition",
+            "channel"
         ],
         "dwell_s": 1e-05,
         "encoded_dim": 1,
         "encoding_space": [
             256,
+            1,
             1,
             1
         ],
@@ -6227,13 +6265,15 @@
         "k_space": [
             256,
             1,
+            1,
             1
         ],
         "numpy_dtype": "int32",
         "permute": [
             0,
-            1,
-            2
+            2,
+            3,
+            1
         ],
         "pv_version": "6.0.1",
         "scheme_id": "SPECTROSCOPY",
