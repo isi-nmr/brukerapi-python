@@ -188,6 +188,30 @@ class SchemaFid(Schema):
         )
 
     @property
+    def reverse_segment(self):
+        """Segment length after which §6.2 ``REV_ALT_ROWS`` parity restarts at 0.
+
+        Spec 6.2 / 10.2: ``RecoReverseSegment`` (PV6+) is ``0`` for continuous
+        alternation across the stream (e.g. bipolar MGE) and ``PVM_EpiNEchoes``
+        for segmented EPI/EPSI echo trains. When absent (PV5.1), fall back to
+        ``0`` for ``One_scan`` and ``PVM_EpiNEchoes`` (or ``PVM_EncMatrix[1] //
+        NSegments``) for ``ACQ_phase_factor_scans``.
+        """
+        declared = self._dataset._parameter_value("RecoReverseSegment")
+        if declared is not None:
+            return max(int(np.atleast_1d(declared)[0]), 0)
+        if not self.continuous_train:
+            return 0
+        echoes = self._dataset._parameter_value("PVM_EpiNEchoes")
+        if echoes is not None:
+            return max(int(np.atleast_1d(echoes)[0]), 0)
+        enc_matrix = np.atleast_1d(self._dataset._parameter_value("PVM_EncMatrix", []))
+        segments = self._dataset._parameter_value("NSegments")
+        if enc_matrix.size >= 2 and segments is not None and int(segments) > 0:
+            return max(int(enc_matrix[1]) // int(segments), 0)
+        return 0
+
+    @property
     def layouts(self):
         """Dictionary of possible logical layouts of data
 
@@ -232,6 +256,11 @@ class SchemaFid(Schema):
     def deserialize(self, data, layouts):
         data = self._decode_raw_stream(data, layouts)
 
+        if self.mirror_odd_lines and not self.continuous_train:
+            # Spec 6.2/10.1: One_scan (e.g. bipolar MGE) reverses every odd
+            # acquired readout per receiver prior to encoding-space reshaping.
+            data = self._mirror_odd_scans(data)
+
         # Form encoding space
         data = self._acquisitions_to_encode(data, layouts)
 
@@ -241,11 +270,13 @@ class SchemaFid(Schema):
         # Form k-space
         data = self._permute_to_kspace(data, layouts)
 
+        if self.mirror_odd_lines and self.continuous_train:
+            # Spec 6.2/10.1: EPI reverses odd echo-train lines in acquisition
+            # order, before phase-encode sorting by PVM_EncSteps1.
+            data = self._mirror_odd_lines(data)
+
         # Typically for RARE, or EPI
         data = self._reorder_fid_lines(data, dir="FW")
-
-        if self.mirror_odd_lines:
-            data = self._mirror_odd_lines(data)
 
         data = self._reorder_objects(data, dir="FW")
 
@@ -385,26 +416,41 @@ class SchemaFid(Schema):
 
         return data
 
-    def _mirror_odd_lines(self, data):
-        # Both FW and BW run are the same
-        # Order encoding steps for sorting
+    def _mirror_odd_scans(self, data):
+        """Reverse readout samples of odd acquired scans per receiver (spec 6.2)."""
+        receivers = int(self._dataset.channels)
+        if data.shape[0] % receivers:
+            raise InvalidDataset(f"decoded FID sample count {data.shape[0]} is not divisible by the receiver count {receivers} for {self._dataset.path}")
+        scans = np.reshape(data, (-1, receivers, data.shape[1]), order="F").copy()
+        segment = self.reverse_segment
+        if segment > 0:
+            odd_indices = np.flatnonzero((np.arange(scans.shape[2]) % segment) % 2 == 1)
+            scans[:, :, odd_indices] = scans[::-1, :, odd_indices]
+        else:
+            scans[:, :, 1::2] = scans[::-1, :, 1::2]
+        return np.reshape(scans, (-1, data.shape[1]), order="F")
 
-        for index in np.ndindex(data.shape[2:]):
-            index_odd = list(index)
-            index_odd.insert(0, slice(1, data.shape[1], 2))
-            index_odd.insert(0, slice(0, data.shape[0]))
-            index_odd = tuple(index_odd)
-            tmp = data[index_odd]
-            data[index_odd] = tmp[::-1, :]
-        return data
+    def _mirror_odd_lines(self, data):
+        """Reverse readout samples of odd echo-train lines in acquisition order (spec 6.2, 10.2).
+
+        Both FW and BW runs are self-inverse. When ``reverse_segment`` is
+        positive, even/odd parity restarts at 0 (unreversed) every segment so
+        odd-length echo trains stay aligned across shots.
+        """
+        n_lines = data.shape[1]
+        segment = self.reverse_segment
+        odd_indices = np.flatnonzero((np.arange(n_lines) % segment) % 2 == 1) if segment > 0 else slice(1, n_lines, 2)
+        result = data.copy()
+        result[:, odd_indices, ...] = result[::-1, odd_indices, ...]
+        return result
 
     def serialize(self, data, layouts):
         data = self._reorder_objects(data, dir="BW")
 
-        if self.mirror_odd_lines:
-            data = self._mirror_odd_lines(data)
-
         data = self._reorder_fid_lines(data, dir="BW")
+
+        if self.mirror_odd_lines and self.continuous_train:
+            data = self._mirror_odd_lines(data)
 
         data = np.reshape(data, layouts["encoding_permuted"], order="F")
 
@@ -415,6 +461,9 @@ class SchemaFid(Schema):
             (layouts["acquisition_position"][1] // self.acquisition_factor, layouts["storage"][1]),
             order="F",
         )
+
+        if self.mirror_odd_lines and not self.continuous_train:
+            data = self._mirror_odd_scans(data)
 
         data_ = np.zeros(layouts["storage"], dtype=self._dataset.numpy_dtype, order="F")
 
