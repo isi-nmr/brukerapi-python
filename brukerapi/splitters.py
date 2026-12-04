@@ -203,6 +203,8 @@ class FrameGroupSplitter(Splitter):
         self._split_VisuCoreDataOffs(dataset, visu_pars, select, fg_rel_index)
         self._split_VisuCoreDataMin(dataset, visu_pars, select, fg_rel_index)
         self._split_VisuCoreDataMax(dataset, visu_pars, select, fg_rel_index)
+        if "VisuCoreTransposition" in visu_pars:
+            self._split_VisuCoreTransposition(dataset, visu_pars, select, fg_rel_index)
 
         if self.fg == "FG_ECHO":
             self._split_params_FG_ECHO(select, visu_pars)
@@ -224,10 +226,12 @@ class FrameGroupSplitter(Splitter):
         VisuCoreFrameCount.value = value
 
     def _split_VisuFGOrderDescDim(self, visu_pars):
+        if "VisuFGOrderDescDim" not in visu_pars:
+            return
         VisuFGOrderDescDim = visu_pars["VisuFGOrderDescDim"]
         value = VisuFGOrderDescDim.value - 1
 
-        if value > 1:
+        if value >= 1:
             VisuFGOrderDescDim.value = value
         else:
             del visu_pars["VisuFGOrderDescDim"]
@@ -240,18 +244,33 @@ class FrameGroupSplitter(Splitter):
 
     def _split_VisuFGOrderDesc(self, visu_pars, fg):
         VisuFGOrderDesc = visu_pars["VisuFGOrderDesc"]
+        dep_param = visu_pars.params.get("VisuGroupDepVals")
+        dep_entries = list(dep_param.nested) if dep_param is not None else []
 
-        size = VisuFGOrderDesc.size[0] - 1
-        VisuFGOrderDesc.size = size
+        kept_groups = []
+        kept_deps = []
+        for group in VisuFGOrderDesc.nested:
+            if group[1] == fg:
+                continue
+            updated = list(group)
+            if dep_param is not None and len(updated) >= 5:
+                old_start, count = int(updated[3]), int(updated[4])
+                updated[3] = len(kept_deps)
+                kept_deps.extend(dep_entries[old_start : old_start + count])
+            kept_groups.append(updated)
 
-        value = VisuFGOrderDesc.nested
-        for fg_ in value:
-            if fg_[1] == fg:
-                value.remove(fg_)
-        if value:
-            VisuFGOrderDesc.value = value
+        if kept_groups:
+            VisuFGOrderDesc.size = (len(kept_groups),)
+            VisuFGOrderDesc.value = kept_groups
         else:
             del visu_pars["VisuFGOrderDesc"]
+
+        if dep_param is not None:
+            if kept_deps:
+                dep_param.size = (len(kept_deps),)
+                dep_param.value = kept_deps
+            else:
+                del visu_pars["VisuGroupDepVals"]
 
     def _split_VisuFGElemComment(self, visu_pars, fg_scheme, index, fg_index):
         VisuFGElemComment = visu_pars["VisuFGElemComment"]
@@ -302,9 +321,11 @@ class SlicePackageSplitter(Splitter):
         group_index = int(packs_def[0]) if packs_def.size else -1
         if group_index >= 0:
             fg_rel_index = group_index
-        else:
+        elif "VisuFGOrderDesc" in dataset:
             groups = dataset["VisuFGOrderDesc"].sub_list(1)
             fg_rel_index = groups.index("FG_SLICE") if "FG_SLICE" in groups else 0
+        else:
+            fg_rel_index = 0
 
         # index of the slice axis among the dimensions of the dataset
         fg_abs_index = fg_rel_index + dataset.encoded_dim
@@ -384,15 +405,23 @@ class SlicePackageSplitter(Splitter):
 
     def _split_VisuCoreOrientation(self, visu_pars, frame_range, frame_count):
         VisuCoreOrientation = visu_pars["VisuCoreOrientation"]
-        VisuCoreOrientation.value = VisuCoreOrientation.value[frame_range, :].flatten(order="C")
+        value = np.atleast_2d(VisuCoreOrientation.value)
+        if value.shape[0] == 1:
+            return
+        VisuCoreOrientation.value = value[frame_range, :].flatten(order="C")
         VisuCoreOrientation.size = (frame_count, 9)
 
     def _split_VisuCorePosition(self, visu_pars, frame_range, frame_count):
         VisuCorePosition = visu_pars["VisuCorePosition"]
-        VisuCorePosition.value = VisuCorePosition.value[frame_range, :].flatten(order="C")
+        value = np.atleast_2d(VisuCorePosition.value)
+        if value.shape[0] == 1:
+            return
+        VisuCorePosition.value = value[frame_range, :].flatten(order="C")
         VisuCorePosition.size = (frame_count, 3)
 
     def _split_VisuFGOrderDesc(self, visu_pars, fg_rel_ind, frame_count):
+        if "VisuFGOrderDesc" not in visu_pars:
+            return
         VisuFGOrderDesc = visu_pars["VisuFGOrderDesc"]
         value = VisuFGOrderDesc.value
 
