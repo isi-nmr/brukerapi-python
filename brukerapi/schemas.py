@@ -50,8 +50,6 @@ REQUIRED_PROPERTIES = {
         "shape_storage",
         "shape_final",
         "num_slice_packages",
-        "slope",
-        "offset",
         "dim_type",
     ],
     "rawdata": ["numpy_dtype", "job_desc", "channels", "shape_storage", "dim_type"],
@@ -969,6 +967,19 @@ class Schema2dseq(Schema):
             raise InvalidDataset(f"complex 2dseq data shape {data.shape} does not match expected shape {expected_shape}")
         return np.stack((data.real, data.imag), axis=axis)
 
+    @staticmethod
+    def _broadcast_frame_scale(values, frames):
+        arr = np.atleast_1d(values).reshape(-1)
+        if arr.size == 1:
+            return np.broadcast_to(arr, (frames,))
+        if arr.size == frames:
+            return arr
+        if arr.size > 0 and frames % arr.size == 0:
+            # spec 6.10: RECO_map_slope / RECO_map_offset are per-object (NI)
+            # and repeat across repetitions (NR) when visu_pars is absent.
+            return np.tile(arr, frames // arr.size)
+        return arr
+
     def _scale_frames(self, data, layouts, dir):
         """
 
@@ -985,14 +996,18 @@ class Schema2dseq(Schema):
         # get a float copy of the data array
         data = data.astype(float)
 
-        slope = self._dataset.slope if "mask" not in layouts else self._dataset.slope[layouts["mask"].flatten(order="F")]
-        offset = self._dataset.offset if "mask" not in layouts else self._dataset.offset[layouts["mask"].flatten(order="F")]
+        slope = getattr(self._dataset, "slope", np.array([1.0]))
+        offset = getattr(self._dataset, "offset", np.array([0.0]))
+        if "mask" in layouts:
+            mask = layouts["mask"].flatten(order="F")
+            slope = self._broadcast_frame_scale(slope, mask.size)[mask]
+            offset = self._broadcast_frame_scale(offset, mask.size)[mask]
 
         # spec 7.4: a parameter that is not frame-group dependent may carry a
         # single value, which then applies to every frame
         frames = data.shape[-1]
-        slope = np.broadcast_to(np.atleast_1d(slope), (frames,)) if np.atleast_1d(slope).size == 1 else slope
-        offset = np.broadcast_to(np.atleast_1d(offset), (frames,)) if np.atleast_1d(offset).size == 1 else offset
+        slope = self._broadcast_frame_scale(slope, frames)
+        offset = self._broadcast_frame_scale(offset, frames)
 
         for frame in range(data.shape[-1]):
             if dir == "FW":

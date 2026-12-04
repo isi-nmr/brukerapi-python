@@ -106,6 +106,7 @@ DEFAULT_STATES = {
 RELATIVE_PATHS = {
     "fid": {
         "method": "./method",
+        "imnd": "./imnd",
         "acqp": "./acqp",
         "configscan": "./configscan",
         "uxnmr.par": "./uxnmr.par",
@@ -128,6 +129,7 @@ RELATIVE_PATHS = {
     },
     "fid_proc": {
         "method": "../../method",
+        "imnd": "../../imnd",
         "acqp": "../../acqp",
         "configscan": "../../configscan",
         "uxnmr.par": "../../uxnmr.par",
@@ -150,6 +152,7 @@ RELATIVE_PATHS = {
     },
     "fid_refscan": {
         "method": "../../method",
+        "imnd": "../../imnd",
         "acqp": "../../acqp",
         "subject": "../../../subject",
         "reco": "./reco",
@@ -162,6 +165,7 @@ RELATIVE_PATHS = {
     },
     "2dseq": {
         "method": "../../method",
+        "imnd": "../../imnd",
         "acqp": "../../acqp",
         "configscan": "../../configscan",
         "uxnmr.par": "../../uxnmr.par",
@@ -184,6 +188,7 @@ RELATIVE_PATHS = {
     },
     "traj": {
         "method": "./method",
+        "imnd": "./imnd",
         "acqp": "./acqp",
         "configscan": "./configscan",
         "uxnmr.par": "./uxnmr.par",
@@ -206,6 +211,7 @@ RELATIVE_PATHS = {
     },
     "rawdata": {
         "method": "./method",
+        "imnd": "./imnd",
         "acqp": "./acqp",
         "configscan": "./configscan",
         "uxnmr.par": "./uxnmr.par",
@@ -312,6 +318,11 @@ class Dataset:
         - :py:class:`numpy.ndarray`
 
     Array containing the data read from any of the supported binary files.
+
+    **Experimental legacy ParaVision 2.x-3.x support:** ``2dseq`` reconstructions
+    that ship ``reco`` and/or ``d3proc`` without ``visu_pars``, and experiments
+    that ship ``imnd`` in place of ``method``, are supported on an experimental
+    basis (spec §4.2, §6, §8).
 
     **Example:**
 
@@ -500,12 +511,31 @@ class Dataset:
         if self._state.get("load") >= LOAD_STAGES["parameters"]:
             for i in DEFAULT_STATES[self.type]["parameter_files"]:
                 param_path = traverse(self.path.parent, RELATIVE_PATHS[self.type][i])
-                if i not in set(listdir(param_path.parent)):
+                available = set(listdir(param_path.parent))
+                if i == "visu_pars" and self.type == "2dseq" and i not in available:
+                    # Experimental legacy PV2.x-3.x fallback (spec 6/8): accept reco or d3proc when visu_pars is absent.
+                    if not ({"reco", "d3proc"} & available):
+                        raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
+                    continue
+                if i == "method" and i not in available:
+                    # Experimental legacy PV2.x-3.x fallback (spec 4.2): accept imnd when method is absent.
+                    imnd_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"])
+                    if "imnd" in set(listdir(imnd_path.parent)):
+                        continue
+                if i not in available:
                     raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
 
             if self.type == "2dseq":
                 visu_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"])
-                empty_components = [path for path in (self.path, visu_path) if path.is_file() and file_size(path) == 0]
+                if visu_path.exists():
+                    metadata_paths = [visu_path]
+                else:
+                    metadata_paths = [
+                        traverse(self.path.parent, RELATIVE_PATHS[self.type][name])
+                        for name in ("reco", "d3proc")
+                        if traverse(self.path.parent, RELATIVE_PATHS[self.type][name]).exists()
+                    ]
+                empty_components = [path for path in (self.path, *metadata_paths) if path.is_file() and file_size(path) == 0]
                 if empty_components:
                     components = ", ".join(f"{path.name} ({path})" for path in empty_components)
                     raise InvalidDataset(f"Invalid dataset, empty or incomplete reconstruction: empty {components}")
@@ -607,8 +637,25 @@ class Dataset:
         # stored as an inert state key, so every caller that asked for the
         # subject silently got a dataset without it -- and an `id` degenerate
         # enough that reporting two studies into one directory overwrote.
-        required = DEFAULT_STATES[self.type]["parameter_files"]
-        parameter_files = self._state["parameter_files"] + self._state.get("optional_parameter_files", []) + self._state.get("add_parameters", [])
+        required = list(DEFAULT_STATES[self.type]["parameter_files"])
+        optional = list(self._state.get("optional_parameter_files", []))
+        legacy_2dseq = self.type == "2dseq" and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"]).exists()
+        if legacy_2dseq:
+            # Experimental legacy PV2.x-3.x reconstruction without visu_pars:
+            # rely on reco/d3proc and pull experiment-level acqp/method/imnd optionally.
+            required = [name for name in required if name != "visu_pars"]
+            for extra in ("acqp", "method", "imnd"):
+                if extra not in optional:
+                    optional.append(extra)
+        legacy_imnd = (
+            "method" in required
+            and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["method"]).exists()
+            and traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"]).exists()
+        )
+        if legacy_imnd:
+            required = ["imnd" if name == "method" else name for name in required]
+        state_parameter_files = ["imnd" if (legacy_imnd and name == "method") else name for name in self._state["parameter_files"] if not (legacy_2dseq and name == "visu_pars")]
+        parameter_files = state_parameter_files + optional + self._state.get("add_parameters", [])
         for file in parameter_files:
             try:
                 self.add_parameter_file(file)
@@ -618,6 +665,9 @@ class Dataset:
                 if file in required:
                     raise
                 self._skip_optional_parameter_file(file, error)
+        if legacy_2dseq and not (set(self._parameters or {}) & {"reco", "d3proc"}):
+            visu_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"])
+            raise IncompleteDataset(f"missing required parameter file: visu_pars ({visu_path})")
 
         # The vendor's first reconstruction is the conventional default. A
         # fid can have several reconstructions, however, so callers can select
@@ -898,7 +948,7 @@ class Dataset:
         # Source of truth for format inference:
         # https://github.com/CoBrALab/pvraw/blob/main/FILE_FORMAT.md
         pulprog = str(self._parameter_value("PULPROG", "")).upper()
-        method = str(self._parameter_value("Method", "")).upper()
+        method = str(self._parameter_value("Method") or self._parameter_value("IMND_method", "")).upper()
         family = f"{pulprog} {method}"
 
         if "SPIRAL" in family or self._parameter_value("PVM_SpiralNbOfInterleaves") is not None:
@@ -1417,7 +1467,11 @@ class Dataset:
             # Without geometry there is no evidence for a package boundary.
             # Keep the dataset loadable (and let affine access report the
             # missing geometry) rather than treating it as a malformed split.
-            return [(0, int(self._parameter_value("VisuCoreFrameCount", 1)))]
+            frame_count = self._parameter_value("VisuCoreFrameCount")
+            if frame_count is None:
+                shape_frames = getattr(self, "shape_frames", (1,))
+                frame_count = shape_frames[0] if shape_frames else 1
+            return [(0, int(frame_count))]
 
         position, orientation = self._frame_geometry()
         count = position.shape[0]
