@@ -871,7 +871,7 @@ class Schema2dseq(Schema):
         frames = layouts.get("frame_index", range(data.shape[-1]))
         out = None
         for position, frame in enumerate(frames):
-            value = int(transposition[frame]) if frame < transposition.size else 0
+            value = int(transposition[0]) if transposition.size == 1 else (int(transposition[frame]) if frame < transposition.size else 0)
             if value == 0:
                 continue
             first, second = (0, core_dim - 1) if value >= core_dim else (value - 1, value)
@@ -991,14 +991,13 @@ class Schema2dseq(Schema):
         # get a float copy of the data array
         data = data.astype(float)
 
-        slope = self._dataset.slope if "mask" not in layouts else self._dataset.slope[layouts["mask"].flatten(order="F")]
-        offset = self._dataset.offset if "mask" not in layouts else self._dataset.offset[layouts["mask"].flatten(order="F")]
-
-        # spec 7.4: a parameter that is not frame-group dependent may carry a
-        # single value, which then applies to every frame
-        frames = data.shape[-1]
-        slope = np.broadcast_to(np.atleast_1d(slope), (frames,)) if np.atleast_1d(slope).size == 1 else slope
-        offset = np.broadcast_to(np.atleast_1d(offset), (frames,)) if np.atleast_1d(offset).size == 1 else offset
+        total_frames = int(self._dataset.shape_frames[0]) if "mask" in layouts else data.shape[-1]
+        slope = self._expand_frame_scale(self._dataset.slope, total_frames)
+        offset = self._expand_frame_scale(self._dataset.offset, total_frames)
+        if "mask" in layouts:
+            flat_mask = layouts["mask"].flatten(order="F")
+            slope = slope[flat_mask]
+            offset = offset[flat_mask]
 
         for frame in range(data.shape[-1]):
             if dir == "FW":
@@ -1015,6 +1014,23 @@ class Schema2dseq(Schema):
                 data = np.clip(data, dtype_limits.min, dtype_limits.max)
 
         return data
+
+    def _expand_frame_scale(self, values, total_frames):
+        """Broadcast scalar or half-length (complex RECO fallback) scaling arrays to total_frames."""
+        arr = np.atleast_1d(values)
+        if arr.size == 1:
+            return np.broadcast_to(arr, (total_frames,))
+        if arr.size * 2 == total_frames:
+            image_type = np.atleast_1d(self._dataset._parameter_value("RECO_image_type", []))
+            is_complex = (
+                self._frame_group_axis("FG_COMPLEX") is not None
+                or getattr(self._dataset, "_combined_complex_axis", None) is not None
+                or any("COMPLEX_IMAGE" in str(value).upper() for value in image_type)
+            )
+            if is_complex:
+                # Spec 3.4 / 6.11: real frames first, then imaginary frames with matching scaling
+                return np.concatenate((arr, arr))
+        return arr
 
     def _frames_to_framegroups(self, data, layouts, mask=None):
         """

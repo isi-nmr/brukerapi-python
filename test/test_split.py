@@ -25,6 +25,16 @@ def test_split_transposition_uses_the_relative_frame_group_axis():
     assert np.array_equal(transposition.value, np.array([1]))
 
 
+def test_split_transposition_preserves_length_one_broadcast():
+    transposition = SimpleNamespace(value=np.array([1]), size=(1,))
+    dataset = SimpleNamespace(shape_final=(2, 3, 4), encoded_dim=2)
+
+    Splitter()._split_VisuCoreTransposition(dataset, {"VisuCoreTransposition": transposition}, slice(1, 3), 0)
+
+    assert transposition.size == (1,)
+    assert np.array_equal(transposition.value, np.array([1]))
+
+
 def test_split(test_split_data, tmp_path):
     tmp_path /= "FG/"
     dataset = Dataset(test_split_data[0])

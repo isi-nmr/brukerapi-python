@@ -301,3 +301,110 @@ def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     assert dataset.channels == receivers
     # spec 3.1: the per-scan block holds every active channel's samples
     assert dataset.acq_length == 2 * points * receivers
+
+
+def test_broadcast_visu_core_transposition_applies_to_all_frames(tmp_path):
+    """Spec 7.2 / 7.4: a length-1 VisuCoreTransposition applies to every frame, not only frame 0."""
+    rows, cols, frames = 2, 3, 3
+    # Each frame is stored transposed as (cols, rows) in Fortran order.
+    expected = np.stack([np.arange(f * 10, f * 10 + rows * cols, dtype="<i2").reshape((rows, cols), order="F") for f in range(frames)], axis=-1)
+    stored = np.stack([expected[..., f].T.reshape((rows, cols), order="F") for f in range(frames)], axis=-1)
+
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.6>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([rows, cols]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 15.0]),
+            "VisuCoreFrameCount": frames,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.ones(frames),
+            "VisuCoreDataOffs": np.zeros(frames),
+            "VisuCoreTransposition": np.array([1]),
+            "VisuFGOrderDescDim": 1,
+            "VisuFGOrderDesc": Verbatim(f"( 1 )\n({frames}, <FG_SLICE>, <>, 0, 0)"),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert np.array_equal(dataset.data, expected)
+
+    out = tmp_path / "out" / "2dseq"
+    out.parent.mkdir()
+    dataset.write(out)
+    assert out.read_bytes() == (proc / "2dseq").read_bytes()
+
+
+def test_complex_2dseq_reco_scale_fallback_duplicates_half_length_arrays(tmp_path):
+    """Spec 3.4 / 6.11: COMPLEX_IMAGE falling back to RECO_map_slope/offset has K=frames//2 entries."""
+    slices = 2
+    real = np.array([[[10, 20], [30, 40]], [[50, 60], [70, 80]]], dtype="<i2").transpose(1, 2, 0)
+    imag = np.array([[[1, 2], [3, 4]], [[5, 6], [7, 8]]], dtype="<i2").transpose(1, 2, 0)
+    stored = np.concatenate((real, imag), axis=2)
+
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<6.0.1>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 2 * slices,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuFGOrderDescDim": 2,
+            "VisuFGOrderDesc": Verbatim(f"( 2 )\n({slices}, <FG_SLICE>, <>, 0, 0) (2, <FG_COMPLEX>, <>, 0, 0)"),
+        },
+    )
+    write_jcampdx(
+        proc / "reco",
+        {
+            "RECO_image_type": "COMPLEX_IMAGE",
+            "RECO_map_slope": np.array([0.5, 0.25]),
+            "RECO_map_offset": np.array([1.0, -2.0]),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    dataset = Dataset(proc / "2dseq")
+    expected_real = np.stack([real[..., 0] / 0.5 + 1.0, real[..., 1] / 0.25 - 2.0], axis=2)
+    expected_imag = np.stack([imag[..., 0] / 0.5 + 1.0, imag[..., 1] / 0.25 - 2.0], axis=2)
+    assert np.allclose(dataset.data, expected_real + 1j * expected_imag)
+
+    ra = Dataset(proc / "2dseq", mmap=True)
+    assert np.allclose(ra.data[:, :, 1], expected_real[:, :, 1] + 1j * expected_imag[:, :, 1])
+
+
+def test_8bit_unsigned_2dseq_loads_without_byte_order(tmp_path):
+    """Spec 7.2 / 7.3: _8BIT_UNSGN_INT does not require VisuCoreByteOrder."""
+    pixels = np.array([[1, 2], [250, 255]], dtype="u1")
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<6.0.1>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 1,
+            "VisuCoreWordType": "_8BIT_UNSGN_INT",
+            "VisuCoreDataSlope": np.array([1.0]),
+            "VisuCoreDataOffs": np.array([0.0]),
+        },
+    )
+    write_binary(proc / "2dseq", pixels, np.dtype("u1"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert dataset.numpy_dtype == np.dtype("uint8")
+    assert np.array_equal(dataset.data[..., 0], pixels)

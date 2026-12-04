@@ -98,6 +98,9 @@ class Splitter:
         except KeyError:
             return
 
+        if np.atleast_1d(VisuCoreTransposition.value).size == 1:
+            return
+
         value = np.reshape(VisuCoreTransposition.value, dataset.shape_final[dataset.encoded_dim :], order="F")
         value = value[index_to_slice(index, value.shape, fg_rel_index)]
         VisuCoreTransposition.size = (int(np.prod(value.shape)),)
