@@ -255,7 +255,7 @@ class GenericParameter(Parameter):
 
     @property
     def value(self):
-        val_str = self._normalize_line_breaks(self.val_str)
+        val_str = self._normalize_line_breaks(self.val_str, separate_lines=isinstance(self.size, range))
 
         val_str = self._unwrap_list(val_str)
 
@@ -270,15 +270,29 @@ class GenericParameter(Parameter):
 
         if isinstance(value, np.ndarray) and self.size:
             if "str" not in value.dtype.name:
-                try:
-                    return np.reshape(value, self.size, order="C")
-                except ValueError as error:
-                    # spec 2.3: the element count has to match the product of the
-                    # declared dimensions, and a mismatch is a diagnosable
-                    # condition, not an internal error
-                    raise InvalidJcampdxFile(f"{self.key}: {value.size} values do not fill the declared size {self.size}") from error
+                shape = self._declared_shape()
+                if isinstance(shape, tuple):
+                    try:
+                        return np.reshape(value, shape, order="C")
+                    except ValueError as error:
+                        # spec 2.3: the element count has to match the product of the
+                        # declared dimensions, and a mismatch is a diagnosable
+                        # condition, not an internal error
+                        raise InvalidJcampdxFile(f"{self.key}: {value.size} values do not fill the declared size {self.size}") from error
+                return value
             return np.reshape(value, self._text_shape(value.size), order="C")
         return value
+
+    def _declared_shape(self):
+        """Return the NumPy shape tuple implied by ``self.size``.
+
+        Spec 2.1: TopSpin JCAMP-DX 5.0 files write 1-D array bounds as inclusive
+        ranges such as ``(0..31)`` for 32 elements, whereas ``self.size`` keeps
+        ``range(0, 31)`` so serialization round-trips ``(0..31)`` verbatim.
+        """
+        if isinstance(self.size, range):
+            return (self.size.stop - self.size.start + 1,)
+        return self.size
 
     def _text_shape(self, count):
         """The shape `count` parsed text values take under the declared size.
@@ -294,7 +308,10 @@ class GenericParameter(Parameter):
         unindexable: spec 3.3 asks for ``ACQ_ReceiverSelectPerChan[chanNum-1]``
         and there were no rows to index.
         """
-        size = tuple(int(length) for length in self.size)
+        declared = self._declared_shape()
+        if not isinstance(declared, tuple):
+            return (count,)
+        size = tuple(int(length) for length in declared)
         if count == int(np.prod(size)):
             return size
         if len(size) > 1 and count == int(np.prod(size[:-1])):
@@ -509,7 +526,7 @@ class GenericParameter(Parameter):
         return val_strs[0]
 
     @staticmethod
-    def _normalize_line_breaks(value):
+    def _normalize_line_breaks(value, *, separate_lines=False):
         # A value block ends where the next ## record begins, and it begins after
         # the `##$name=` or after a `(` or `, ` delimiter, so blanks at either end
         # are layout, not content -- unlike blanks inside it, which the wrap does
@@ -520,7 +537,37 @@ class GenericParameter(Parameter):
         # deleting the newline and nothing else -- substituting a space invents
         # one that was never on disk. The wrapped line already carries the space
         # before its newline, so joining preserves the blanks inside the value.
-        return re.sub(r"\r?\n", "", value).strip()
+        # TopSpin JCAMP-DX 5.0 range-sized arrays `(a..b)` wrap between tokens by
+        # replacing the separating space with a newline (`255\n255`), so outside
+        # `<...>` strings each line break acts as whitespace.
+        if not separate_lines:
+            return re.sub(r"\r?\n", "", value).strip()
+
+        parts = []
+        angle_depth = 0
+        index = 0
+        length = len(value)
+        while index < length:
+            ch = value[index]
+            if ch == "<":
+                angle_depth += 1
+                parts.append(ch)
+                index += 1
+            elif ch == ">" and angle_depth:
+                angle_depth -= 1
+                parts.append(ch)
+                index += 1
+            elif ch in ("\r", "\n"):
+                if ch == "\r" and index + 1 < length and value[index + 1] == "\n":
+                    index += 2
+                else:
+                    index += 1
+                if not angle_depth:
+                    parts.append(" ")
+            else:
+                parts.append(ch)
+                index += 1
+        return "".join(parts).strip()
 
     @classmethod
     def serialize_value(cls, value, version):

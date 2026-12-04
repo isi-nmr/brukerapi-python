@@ -727,3 +727,31 @@ def test_a_text_array_takes_its_declared_shape():
 
     flat = GenericParameter("##$ACQ_ReceiverSelect", "( 4 )", "Yes Yes No No", "4.24")
     assert flat.value.shape == (4,)
+
+
+def test_topspin_inclusive_range_size_reshapes_to_inclusive_length(tmp_path):
+    """Spec 2.1: TopSpin JCAMP-DX 5.0 writes `(0..31)` for a 32-element 1-D array."""
+    path = tmp_path / "acqus"
+    values_32 = " ".join(str(i) for i in range(32))
+    path.write_text(
+        "##TITLE= Parameter file, TopSpin 4.0\n"
+        "##JCAMP-DX= 5.00 Bruker JCAMP library\n"
+        "##DATA TYPE= Parameter Values\n"
+        f"##$CSW1= (0..31)\n{values_32}\n"
+        "##$WRAPPED= (0..7)\n1 2 3 4\n5 6 7 8\n"
+        "##$SHIFTED= (2..7)\n10 20 30 40 50 60\n"
+        "##$NAMES= (0..3)\n<a> <b> <c> <d>\n"
+        "##$BADCOUNT= (0..3)\n1 2 3\n"
+        "##END=\n"
+    )
+    jcamp = JCAMPDX(path)
+
+    assert jcamp["CSW1"].size == range(0, 31)
+    assert np.array_equal(jcamp["CSW1"].value, np.arange(32))
+    assert np.array_equal(jcamp["WRAPPED"].value, np.array([1, 2, 3, 4, 5, 6, 7, 8]))
+    assert jcamp["SHIFTED"].size == range(2, 7)
+    assert np.array_equal(jcamp["SHIFTED"].value, np.array([10, 20, 30, 40, 50, 60]))
+    assert list(jcamp["NAMES"].value) == ["a", "b", "c", "d"]
+
+    with pytest.raises(InvalidJcampdxFile, match="do not fill the declared size"):
+        _ = jcamp["BADCOUNT"].value
