@@ -346,42 +346,40 @@ class SchemaFid(Schema):
     def _permute_to_kspace(self, data, layouts):
         return np.reshape(data, layouts["k_space"], order="F")
 
-    def _reorder_fid_lines(self, data, dir="FW"):
-        """
-        Function to sort phase encoding lines using PVM_EncSteps1
-        :param data ndarray in k-space layout:
-        :return:
-        """
-        # TODO when to use?
-
-        if self._dataset.scheme_id in {"CSI", "SPECTROSCOPY"}:
-            return data
-
-        # Create local copies of variables
+    def _reorder_axis(self, data, param_name, axis, dir="FW"):
         try:
-            PVM_EncSteps1 = self._dataset["PVM_EncSteps1"].value
+            steps = np.atleast_1d(self._dataset[param_name].value)
         except KeyError:
             return data
 
-        # Order encoding steps for sorting
-        PVM_EncSteps1_sorted = np.argsort(PVM_EncSteps1)
-
+        order = np.argsort(steps)
         if dir == "BW":
-            PVM_EncSteps1_sorted = self.permutation_inverse(PVM_EncSteps1_sorted)
+            order = self.permutation_inverse(order)
 
-        if data.shape[1] != len(PVM_EncSteps1_sorted):
-            raise InvalidDataset(f"phase-encode reorder length {len(PVM_EncSteps1_sorted)} does not match k-space axis length {data.shape[1]} for scheme {self._dataset.scheme_id}")
+        if data.shape[axis] != len(order):
+            raise InvalidDataset(f"phase-encode reorder length {len(order)} does not match k-space axis length {data.shape[axis]} for scheme {self._dataset.scheme_id}")
 
-        if np.array_equal(PVM_EncSteps1_sorted, np.arange(len(PVM_EncSteps1_sorted))):
+        if np.array_equal(order, np.arange(len(order))):
             return data
 
-        for index in np.ndindex(data.shape[2:]):
-            index_f = list(index)
-            index_f.insert(0, slice(0, data.shape[1]))
-            index_f.insert(0, slice(0, data.shape[0]))
-            index_f = tuple(index_f)
-            tmp = data[index_f]
-            data[index_f] = tmp[:, PVM_EncSteps1_sorted]
+        return np.take(data, order, axis=axis)
+
+    def _reorder_fid_lines(self, data, dir="FW"):
+        """
+        Function to sort phase encoding lines using PVM_EncSteps1 (and PVM_EncSteps2 for 3-D scans).
+        :param data ndarray in k-space layout:
+        :return:
+        """
+        if self._dataset.scheme_id in {"CSI", "SPECTROSCOPY"}:
+            return data
+
+        data = self._reorder_axis(data, "PVM_EncSteps1", axis=1, dir=dir)
+
+        dim_type = getattr(self._dataset, "dim_type", ())
+        if getattr(self._dataset, "encoded_dim", None) == 3 and "k_space_encode_step_2" in dim_type and self._dataset._parameter_value("PULPROG") != "EPSI.ppg":
+            axis2 = dim_type.index("k_space_encode_step_2")
+            if axis2 < data.ndim:
+                data = self._reorder_axis(data, "PVM_EncSteps2", axis=axis2, dir=dir)
 
         return data
 
@@ -780,13 +778,21 @@ class SchemaRawdata(Schema):
         )
 
     def _reorder_phase_lines(self, data):
-        steps = self._dataset._parameter_value("PVM_EncSteps1")
-        if steps is None:
-            return data
-        indices = np.argsort(np.atleast_1d(steps))
-        if indices.size != data.shape[1]:
-            raise InvalidDataset(f"phase-encode reorder length {indices.size} does not match k-space axis length {data.shape[1]} for {self._dataset.path}")
-        return np.take(data, indices, axis=1)
+        steps1 = self._dataset._parameter_value("PVM_EncSteps1")
+        if steps1 is not None:
+            indices = np.argsort(np.atleast_1d(steps1))
+            if indices.size != data.shape[1]:
+                raise InvalidDataset(f"phase-encode reorder length {indices.size} does not match k-space axis length {data.shape[1]} for {self._dataset.path}")
+            data = np.take(data, indices, axis=1)
+
+        if self._dataset._parameter_value("ACQ_dim") == 3 and data.ndim >= 3:
+            steps2 = self._dataset._parameter_value("PVM_EncSteps2")
+            if steps2 is not None:
+                indices = np.argsort(np.atleast_1d(steps2))
+                if indices.size != data.shape[2]:
+                    raise InvalidDataset(f"partition-encode reorder length {indices.size} does not match k-space axis length {data.shape[2]} for {self._dataset.path}")
+                data = np.take(data, indices, axis=2)
+        return data
 
     def _reorder_objects(self, data):
         if self._dataset._parameter_value("ACQ_dim") != 2 or data.ndim != 5:

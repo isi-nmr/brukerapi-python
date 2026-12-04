@@ -148,3 +148,49 @@ def test_to_kspace_nests_the_object_loop_inside_the_phase_loop(tmp_path):
     for obj in range(objects):
         for group in range(phase):
             assert np.all(k_space[:, group, obj, 0, 0].real == 1000 * obj + group)
+
+
+def test_3d_rawdata_to_kspace_reorders_second_phase_encode_axis(tmp_path):
+    """Spec 4.2 / 10.1: 3-D Cartesian rawdata.to_kspace() sorts axis 2 using PVM_EncSteps2."""
+    readout, phase, partitions = 4, 3, 4
+    steps1 = np.array([0, -1, 1])
+    steps2 = np.array([0, 1, -2, -1])
+    scans = phase * partitions
+    samples = np.zeros((2 * readout, 1, scans), dtype="<i4")
+    for idx2, k2 in enumerate(steps2):
+        for idx1, k1 in enumerate(steps1):
+            shot = idx1 + phase * idx2
+            samples[0::2, 0, shot] = 100 * (k2 + 10) + (k1 + 10)
+
+    experiment = tmp_path / "raw3d"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 3,
+            "ACQ_dim_desc": Verbatim("( 3 )\nSpatial Spatial Spatial"),
+            "ACQ_size": np.array([1024, 1, 1]),
+            "ACQ_phase_factor": 1,
+            "NI": 1,
+            "NR": 1,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * readout}, 1, 0, {scans}, 101, 50000, {scans}, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(
+        experiment / "method",
+        {
+            "PVM_EncNReceivers": 1,
+            "PVM_EncMatrix": np.array([readout, phase, partitions]),
+            "PVM_EncSteps1": steps1,
+            "PVM_EncSteps2": steps2,
+        },
+    )
+    write_binary(experiment / "rawdata.job0", samples, np.dtype("<i4"))
+
+    k_space = Dataset(experiment / "rawdata.job0").to_kspace()
+    assert k_space.shape == (readout, phase, partitions, 1, 1)
+    for sorted_i2, k2 in enumerate(np.sort(steps2)):
+        for sorted_i1, k1 in enumerate(np.sort(steps1)):
+            assert np.all(k_space[:, sorted_i1, sorted_i2, 0, 0].real == 100 * (k2 + 10) + (k1 + 10))
