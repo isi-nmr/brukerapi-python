@@ -171,16 +171,8 @@
   ],
   "date": [
       {
-        "cmd": "datetime.datetime.strptime(#VisuStudyDate, '%X %d %b %Y')",
-        "conditions": [
-          "'T' not in #VisuStudyDate"
-        ]
-      },
-      {
-        "cmd": "datetime.datetime.strptime(#VisuStudyDate, '%Y-%m-%dT%X,%f%z')",
-        "conditions": [
-          "'T' in #VisuStudyDate"
-        ]
+        "cmd": "parse_pvtime(#VisuStudyDate)",
+        "conditions": []
       }
   ],
   "dwell_s": [

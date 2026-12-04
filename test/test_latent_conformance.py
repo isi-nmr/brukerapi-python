@@ -301,3 +301,107 @@ def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     assert dataset.channels == receivers
     # spec 3.1: the per-scan block holds every active channel's samples
     assert dataset.acq_length == 2 * points * receivers
+
+
+def test_parse_pvtime_handles_legacy_iso_and_struct_forms_and_rawdata_date(tmp_path):
+    """Spec 2.2 / 7.1 / 9: parse_pvtime is locale-independent and handles legacy strings,
+    ISO-8601 pvtime_t strings, and (seconds, ms, tzMinutes) structs on 2dseq, fid, and rawdata."""
+    import datetime
+
+    from brukerapi.utils import parse_pvtime
+
+    assert parse_pvtime("14:09:24 6 Mar 2018") == datetime.datetime(2018, 3, 6, 14, 9, 24)
+    expected_aware = datetime.datetime(2018, 3, 6, 14, 9, 24, 219000, tzinfo=datetime.timezone(datetime.timedelta(hours=1)))
+    assert parse_pvtime("2018-03-06T14:09:24,219+0100") == expected_aware
+    assert parse_pvtime([1520341764, 219, 60]) == expected_aware
+
+    # Verify rawdata exposes date using ACQ_abs_time pvtime_t struct when ACQ_time is absent.
+    experiment = tmp_path / "1"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_abs_time": Verbatim("(1520341764, 219, 60)"),
+            "ACQ_jobs": Verbatim("( 1 )\n(8, 1, 0, 2, 101, 5000, 2, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(experiment / "method", {"PVM_EncNReceivers": 1})
+    write_binary(experiment / "rawdata.job0", np.zeros((8, 1, 2), dtype="<i4"), np.dtype("<i4"))
+
+    raw = Dataset(experiment / "rawdata.job0", load=LOAD_STAGES["properties"])
+    assert raw.date == expected_aware
+
+
+def test_pv360_bandwidth_and_group_delay_ignore_sentinels(tmp_path):
+    """Spec 5.3 / 13.1: PV360 writes SW_h=0 and GRPDLY=-1 sentinels in acqp;
+    bandwidth comes from ACQ_jobs[j].swh / PVM_SpecSWH / PVM_EffSWh and
+    uncompensated group delay from ACQ_RxFilterInfo[j].groupDelay."""
+    experiment = tmp_path / "1"
+    proc = experiment / "pdata" / "1"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "SW_h": 0,
+            "GRPDLY": -1,
+            "ACQ_jobs": Verbatim("( 2 )\n(8, 1, 0, 2, 101, 4385.964912280701, 2, 1, <job0>) (8, 1, 0, 2, 40.3, 10000.0, 2, 1, <Navigator>)"),
+            "ACQ_RxFilterInfo": Verbatim("( 2 )\n(76.08333333333333, 0, 8, 19.86, 31) (0, 15.083333333333334, 27, 19.86, 31)"),
+        },
+    )
+    write_jcampdx(
+        experiment / "method",
+        {
+            "PVM_EncNReceivers": 1,
+            "PVM_EffSWh": 50000,
+            "PVM_SpecSWH": 4385.964912280701,
+            "PVM_SpecMatrix": np.array([4]),
+        },
+    )
+    write_binary(experiment / "rawdata.job0", np.zeros((8, 1, 2), dtype="<i4"), np.dtype("<i4"))
+    write_binary(experiment / "rawdata.Navigator", np.zeros((8, 1, 2), dtype="<i4"), np.dtype("<i4"))
+    write_binary(proc / "fid_proc.64", np.zeros(8, dtype="<f8"), np.dtype("<f8"))
+
+    job0 = Dataset(experiment / "rawdata.job0", load=LOAD_STAGES["properties"])
+    nav = Dataset(experiment / "rawdata.Navigator", load=LOAD_STAGES["properties"])
+    fid_proc = Dataset(proc / "fid_proc.64", load=LOAD_STAGES["properties"])
+
+    assert np.isclose(job0.sw_hz, 4385.964912280701)
+    assert np.isclose(job0.dwell_s, 1.0 / 4385.964912280701 / 2.0)
+    assert np.isclose(job0.group_delay, 76.08333333333333)
+
+    assert np.isclose(nav.sw_hz, 10000.0)
+    assert np.isclose(nav.dwell_s, 1.0 / 10000.0 / 2.0)
+    assert nav.group_delay == 0.0
+
+    assert np.isclose(fid_proc.sw_hz, 4385.964912280701)
+    assert np.isclose(fid_proc.dwell_s, 1.0 / 4385.964912280701 / 2.0)
+
+    # Without ACQ_RxFilterInfo, a negative GRPDLY sentinel is ignored rather than returned.
+    sentinel_exp = tmp_path / "2"
+    write_jcampdx(
+        sentinel_exp / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": Verbatim("( 1 )\nSpectroscopic"),
+            "ACQ_size": np.array([8]),
+            "NI": 1,
+            "NR": 1,
+            "SW_h": 0,
+            "GRPDLY": -1,
+            "PULPROG": ["<PRESS.ppg>"],
+        },
+    )
+    write_jcampdx(sentinel_exp / "method", {"PVM_EncNReceivers": 1, "PVM_SpecSWH": 4000.0, "PVM_EffSWh": 50000.0})
+    write_binary(sentinel_exp / "fid", np.zeros(8, dtype="<i4"), np.dtype("<i4"))
+
+    fid_sentinel = Dataset(sentinel_exp / "fid", load=LOAD_STAGES["properties"])
+    assert fid_sentinel.sw_hz == 4000.0
+    assert np.isclose(fid_sentinel.dwell_s, 1.0 / 4000.0 / 2.0)
+    assert fid_sentinel.get("group_delay") is None

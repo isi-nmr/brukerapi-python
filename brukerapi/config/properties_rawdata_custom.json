@@ -62,6 +62,52 @@
       ]
     }
   ],
+  "date": [
+    {
+      "cmd": "parse_pvtime(#ACQ_time)",
+      "conditions": []
+    },
+    {
+      "cmd": "parse_pvtime(#ACQ_abs_time)",
+      "conditions": []
+    }
+  ],
+  "sw_hz": [
+    {
+      "cmd": "@job_desc[5]",
+      "conditions": ["len(@job_desc) > 5", "@job_desc[5] > 0"],
+      "comment": "spec 5.3: PV360 3.4+ writes SW_h=0 on native scans; prefer per-job swh from ACQ_jobs"
+    },
+    {
+      "cmd": "#PVM_SpecSWH",
+      "conditions": ["#PVM_SpecSWH > 0"]
+    },
+    {
+      "cmd": "#PVM_EffSWh",
+      "conditions": ["#PVM_EffSWh > 0"]
+    },
+    {
+      "cmd": "#SW_h",
+      "conditions": ["#SW_h > 0"]
+    }
+  ],
+  "dwell_s": [
+    {
+      "cmd": "1./ @sw_hz / 2.",
+      "conditions": ["@sw_hz!=0"]
+    }
+  ],
+  "group_delay": [
+    {
+      "cmd": "float(@rawdata_rx_filter_info[0])",
+      "conditions": ["@rawdata_rx_filter_info is not None"],
+      "comment": "spec 5.3: PV360 writes GRPDLY=-1 sentinel; ACQ_RxFilterInfo[j].groupDelay gives the remaining uncompensated delay"
+    },
+    {
+      "cmd": "float(#GRPDLY)",
+      "conditions": ["#GRPDLY >= 0"]
+    }
+  ],
   "TR": [
     {
         "cmd": "#PVM_RepetitionTime",

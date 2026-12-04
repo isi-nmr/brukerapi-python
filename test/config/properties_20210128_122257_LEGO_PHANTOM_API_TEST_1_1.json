@@ -3830,6 +3830,7 @@
             7,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_10_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -3880,6 +3881,7 @@
             1,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_11_LEGO_PHANTOM_1",
         "k_space": [
             797,
@@ -3929,6 +3931,7 @@
             128,
             1
         ],
+        "group_delay": 35.9937744140625,
         "id": "FID_12_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -3978,6 +3981,7 @@
             1,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_13_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -4026,6 +4030,7 @@
             1,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_14_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -4073,6 +4078,7 @@
             4,
             64
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_15_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -4120,6 +4126,7 @@
             2,
             12
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_16_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -4169,6 +4176,7 @@
             8,
             2
         ],
+        "group_delay": 68.003173828125,
         "id": "FID_17_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -4219,6 +4227,7 @@
             4,
             5
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_18_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4269,6 +4278,7 @@
             512,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_19_LEGO_PHANTOM_1",
         "k_space": [
             512,
@@ -4319,6 +4329,7 @@
             128,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_20_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4369,6 +4380,7 @@
             128,
             8
         ],
+        "group_delay": 35.9937744140625,
         "id": "FID_21_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4420,6 +4432,7 @@
             128,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_22_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4470,6 +4483,7 @@
             32,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_25_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -4520,6 +4534,7 @@
             128,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_26_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4570,6 +4585,7 @@
             256,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_27_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -4614,6 +4630,7 @@
             1,
             1
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_28_LEGO_PHANTOM_1",
         "k_space": [
             2048,
@@ -4654,6 +4671,7 @@
             1,
             4
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_30_LEGO_PHANTOM_1",
         "k_space": [
             2048,
@@ -4699,6 +4717,7 @@
             32,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_31_LEGO_PHANTOM_1",
         "k_space": [
             512,
@@ -4748,6 +4767,7 @@
             16,
             3
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_32_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -4798,6 +4818,7 @@
             1,
             1
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_33_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -4843,6 +4864,7 @@
             1,
             1
         ],
+        "group_delay": 67.9937744140625,
         "id": "FID_34_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -4882,6 +4904,7 @@
             1,
             1
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_35_LEGO_PHANTOM_1",
         "k_space": [
             2048,
@@ -4926,6 +4949,7 @@
             1,
             3
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_36_LEGO_PHANTOM_1",
         "k_space": [
             3478,
@@ -4970,6 +4994,7 @@
             1,
             1
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_37_LEGO_PHANTOM_1",
         "k_space": [
             2048,
@@ -5014,6 +5039,7 @@
             48,
             1
         ],
+        "group_delay": 68.0593719482422,
         "id": "FID_39_LEGO_PHANTOM_1",
         "k_space": [
             96,
@@ -5062,6 +5088,7 @@
             24,
             1
         ],
+        "group_delay": 68.0581207275391,
         "id": "FID_40_LEGO_PHANTOM_1",
         "k_space": [
             64,
@@ -5110,6 +5137,7 @@
             24,
             1
         ],
+        "group_delay": 68.0581207275391,
         "id": "FID_41_LEGO_PHANTOM_1",
         "k_space": [
             64,
@@ -5159,6 +5187,7 @@
             402,
             1
         ],
+        "group_delay": 20.003173828125,
         "id": "FID_42_LEGO_PHANTOM_1",
         "k_space": [
             71,
@@ -5209,6 +5238,7 @@
             51360,
             1
         ],
+        "group_delay": 20.003173828125,
         "id": "FID_43_LEGO_PHANTOM_1",
         "k_space": [
             71,
@@ -5258,6 +5288,7 @@
             51896,
             1
         ],
+        "group_delay": 2.49000549316406,
         "id": "FID_44_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -5308,6 +5339,7 @@
             51360,
             1
         ],
+        "group_delay": 20.003173828125,
         "id": "FID_45_LEGO_PHANTOM_1",
         "k_space": [
             71,
@@ -5358,6 +5390,7 @@
             1,
             1
         ],
+        "group_delay": 67.9972076416016,
         "id": "FID_5_LEGO_PHANTOM_1",
         "k_space": [
             160,
@@ -5408,6 +5441,7 @@
             8,
             1
         ],
+        "group_delay": 35.9937744140625,
         "id": "FID_6_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -5452,6 +5486,7 @@
             12,
             1
         ],
+        "group_delay": 67.9839172363281,
         "id": "FID_7_LEGO_PHANTOM_1",
         "k_space": [
             256,
@@ -5492,6 +5527,7 @@
             32,
             32
         ],
+        "group_delay": 67.9842376708984,
         "id": "FID_8_LEGO_PHANTOM_1",
         "k_space": [
             2048,
@@ -5537,6 +5573,7 @@
             1,
             4
         ],
+        "group_delay": 36.003173828125,
         "id": "FID_9_LEGO_PHANTOM_1",
         "k_space": [
             128,
@@ -5566,11 +5603,14 @@
         "TE": 3,
         "TR": 10,
         "channels": 1,
+        "date": "2021-01-28 13:52:13.309000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 5e-06,
+        "group_delay": 20.003173828125,
         "id": "RawData_job0_24_LEGO_PHANTOM_1",
         "job_desc": [
             256,
@@ -5588,16 +5628,20 @@
             256,
             1,
             10240
-        ]
+        ],
+        "sw_hz": 100000
     },
     "RawData_job0_28_LEGO_PHANTOM_1": {
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 14:14:41.056000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_28_LEGO_PHANTOM_1",
         "job_desc": [
             4096,
@@ -5615,17 +5659,21 @@
             4096,
             1,
             1
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_30_LEGO_PHANTOM_1": {
         "TE": 20,
         "TR": 2000,
         "channels": 1,
+        "date": "2021-01-28 14:15:30.037000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_30_LEGO_PHANTOM_1",
         "job_desc": [
             4096,
@@ -5643,17 +5691,21 @@
             4096,
             1,
             4
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_37_LEGO_PHANTOM_1": {
         "TE": 15,
         "TR": 2000,
         "channels": 1,
+        "date": "2021-01-28 14:25:55.493000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_37_LEGO_PHANTOM_1",
         "job_desc": [
             4096,
@@ -5671,16 +5723,20 @@
             4096,
             1,
             1
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job0_38_LEGO_PHANTOM_1": {
         "TE": 4,
         "channels": 1,
+        "date": "2021-01-28 14:26:19.015000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 1e-05,
+        "group_delay": 35.9937744140625,
         "id": "RawData_job0_38_LEGO_PHANTOM_1",
         "job_desc": [
             256,
@@ -5698,17 +5754,21 @@
             256,
             1,
             128
-        ]
+        ],
+        "sw_hz": 50000
     },
     "RawData_job0_8_LEGO_PHANTOM_1": {
         "TE": 5,
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 12:58:04.177000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job0_8_LEGO_PHANTOM_1",
         "job_desc": [
             4096,
@@ -5726,17 +5786,21 @@
             4096,
             1,
             1024
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     },
     "RawData_job1_24_LEGO_PHANTOM_1": {
         "TE": 3,
         "TR": 10,
         "channels": 1,
+        "date": "2021-01-28 13:52:13.309000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 5e-06,
+        "group_delay": 20.003173828125,
         "id": "RawData_job1_24_LEGO_PHANTOM_1",
         "job_desc": [
             64,
@@ -5754,17 +5818,21 @@
             64,
             1,
             10240
-        ]
+        ],
+        "sw_hz": 100000
     },
     "RawData_job1_8_LEGO_PHANTOM_1": {
         "TE": 5,
         "TR": 1000,
         "channels": 1,
+        "date": "2021-01-28 12:58:04.177000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.240000000000003e-05,
+        "group_delay": 67.9842376708984,
         "id": "RawData_job1_8_LEGO_PHANTOM_1",
         "job_desc": [
             272,
@@ -5782,6 +5850,7 @@
             272,
             1,
             1024
-        ]
+        ],
+        "sw_hz": 8012.82051282051
     }
 }

@@ -307,6 +307,67 @@ def test_documented_optional_parameter_files_are_reachable(tmp_path):
     assert dataset["ISA_first_image"].value == 25
 
 
+def test_extended_metadata_groups_and_relative_paths(tmp_path):
+    """Spec 4.2/7.8/7.9/7.11-7.13/13.1: capture optional equipment, field-strength,
+    gating, coil, contrast-agent, MRS, CT, PET, and study-modality metadata groups,
+    and make imnd/shim/shimcondition/acqp.out/reco.out reachable on all dataset types."""
+    extra = {
+        "VisuSystemOrderNumber": ["<ORD-123>"],
+        "VisuMagneticFieldStrength": 9.4,
+        "VisuCardiacSynchUsed": "Yes",
+        "VisuRespSynchUsed": "No",
+        "VisuCoilReceiveName": ["<CryoProbe>"],
+        "VisuCoilTransmitName": ["<Volume86>"],
+        "VisuContrastAgentUsage": "Yes",
+        "VisuMrsResonantNuclei": ["<1H>"],
+        "VisuMrsTransmitterFreq": np.array([400.3]),
+        "VisuCtVoltage": np.array([50.0]),
+        "VisuPtAcqStartConditions": Verbatim("( 1 )\nVPT_START_MANU"),
+    }
+    path = study(tmp_path, extra=extra)
+    procno, expno, study_dir = path.parent, path.parents[2], path.parents[3]
+    write_jcampdx(study_dir / "study.MR", {"MR_study_gradient_system": ["<BGA12S>"]})
+    write_jcampdx(study_dir / "study.PT", {"PT_study_version": 2})
+    write_jcampdx(expno / "imnd", {"IMND_method": ["<FLASH>"]})
+    write_jcampdx(expno / "shim", {"SHIM_status": 1})
+    write_jcampdx(expno / "shimcondition", {"SHIM_cond": 2})
+    write_jcampdx(expno / "acqp.out", {"ACQ_out_flag": 3})
+    write_jcampdx(procno / "reco.out", {"RECO_out_flag": 4})
+
+    dataset = Dataset(path, load=LOAD_STAGES["properties"])
+    for name in ("study.MR", "study.PT", "imnd", "shim", "shimcondition", "acqp.out", "reco.out"):
+        dataset.add_parameter_file(name)
+
+    metadata = dataset.metadata
+    assert metadata["visu_equipment"]["system_order_number"] == "ORD-123"
+    assert metadata["visu_acq"]["magnetic_field_strength"] == 9.4
+    assert metadata["visu_cardiac"]["synch_used"] == "Yes"
+    assert metadata["visu_resp"]["synch_used"] == "No"
+    assert metadata["visu_coil_receive"]["name"] == "CryoProbe"
+    assert metadata["visu_coil_transmit"]["name"] == "Volume86"
+    assert metadata["visu_contrast_agent"]["usage"] == "Yes"
+    assert metadata["visu_mrs"]["resonant_nuclei"] == "1H"
+    assert np.allclose(metadata["visu_mrs"]["transmitter_freq"], [400.3])
+    assert np.allclose(metadata["visu_ct"]["voltage"], [50.0])
+    assert metadata["visu_pt"]["acq_start_conditions"] == "VPT_START_MANU"
+    assert metadata["study_mr"]["gradient_system"] == "BGA12S"
+    assert metadata["study_pt"]["version"] == 2
+    assert dataset["IMND_method"].value == "FLASH"
+    assert dataset["SHIM_status"].value == 1
+    assert dataset["SHIM_cond"].value == 2
+    assert dataset["ACQ_out_flag"].value == 3
+    assert dataset["RECO_out_flag"].value == 4
+
+    # fid_refscan carries the same PROCNO relative paths as fid_proc / 2dseq.
+    refscan = procno / "fid_refscan.64"
+    refscan.write_bytes(b"\x00" * 16)
+    ref_ds = Dataset(refscan, load=LOAD_STAGES["empty"])
+    ref_ds.add_parameter_file("study.MR")
+    ref_ds.add_parameter_file("reco.out")
+    assert ref_ds["MR_study_gradient_system"].value == "BGA12S"
+    assert ref_ds["RECO_out_flag"].value == 4
+
+
 def test_the_scan_configuration_is_optional_and_reachable(tmp_path):
     """configscan sits in the scan folder next to acqp and method, and is the
     only record of the gradient system. It was in neither RELATIVE_PATHS nor

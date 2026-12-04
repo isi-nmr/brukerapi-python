@@ -36,3 +36,30 @@ def test_traj_loads_from_parent_fid(traj_path):
 
     assert dataset.traj.shape == dataset._traj.shape_storage
     assert dataset.traj.size > 0
+
+
+@pytest.mark.parametrize(("bytorda", "expected_byteorder"), [("little", "<"), ("big", ">")])
+def test_traj_honors_bytorda(tmp_path, bytorda, expected_byteorder):
+    """Spec 5.3: traj float64 values honor BYTORDA rather than assuming host endianness."""
+    import numpy as np
+
+    from test.synthetic import write_binary, write_jcampdx
+
+    exp = tmp_path / "1"
+    write_jcampdx(
+        exp / "acqp",
+        {
+            "ACQ_dim": 2,
+            "BYTORDA": bytorda,
+            "PULPROG": ["<UTE.ppg>"],
+        },
+    )
+    write_jcampdx(exp / "method", {"NPro": 3})
+    dtype = np.dtype(f"{expected_byteorder}f8")
+    values = np.arange(2 * 4 * 3, dtype=dtype).reshape((2, 4, 3), order="F")
+    write_binary(exp / "traj", values, dtype)
+
+    dataset = Dataset(exp / "traj")
+
+    assert dataset.numpy_dtype == dtype
+    assert np.array_equal(dataset.data, values)
