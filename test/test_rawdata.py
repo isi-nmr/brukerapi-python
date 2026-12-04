@@ -186,3 +186,31 @@ def test_to_kspace_accepts_inferred_cartesian_rawdata_schemes(tmp_path, encoded_
     expected_shape = (readout, phase, 1, 1, 1) if encoded_dim == 2 else (readout, phase, partitions, 1, 1)
     assert k_space.shape == expected_shape
     assert k_space.size == readout * scans
+
+
+def test_rawdata_resolves_store_32bit_signed_without_sw_version_and_supports_drift_compensation(tmp_path):
+    """Spec 3.3 / 13.1: STORE_32bit_signed resolves int32 directly from ACQ_ScanPipeJobSettings
+    without needing ACQ_sw_version or ACQ_word_size, and rawdata.DriftCompensation is supported."""
+    readout, scans = 4, 2
+    samples = np.arange(1, 2 * readout * scans + 1, dtype="<i4").reshape((2 * readout, 1, scans), order="F")
+    experiment = tmp_path / "drift"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            # Deliberately omit ACQ_sw_version and set ACQ_word_size=_16_BIT to prove storageDataType wins.
+            "ACQ_word_size": "_16_BIT",
+            "BYTORDA": "little",
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * readout}, 1, 0, {scans}, 101, 5000, {scans}, 1, <DriftCompensation>)"),
+            "ACQ_ScanPipeJobSettings": Verbatim(
+                f"( 1 )\n(STORE_raw, STORE_32bit_signed, DISPLAY_each_scan, LOG_none, ACCUM_average, 0, 0, 0, 0, {scans}, {scans}, NORMALIZE_none, PIPELINE_raw)"
+            ),
+        },
+    )
+    write_jcampdx(experiment / "method", {"PVM_EncNReceivers": 1})
+    write_binary(experiment / "rawdata.DriftCompensation", samples, np.dtype("<i4"))
+
+    dataset = Dataset(experiment / "rawdata.DriftCompensation")
+    assert dataset.type == "rawdata"
+    assert dataset.subtype == "DriftCompensation"
+    assert dataset.numpy_dtype == np.dtype("<i4")
+    assert dataset.raw.shape == (readout, scans, 1)

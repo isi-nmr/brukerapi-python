@@ -278,7 +278,7 @@ SUPPORTED_SUBTYPES = {
     "fid_refscan": {"64"},
     "2dseq": {""},
     "traj": {""},
-    "rawdata": {"Navigator"},
+    "rawdata": {"Navigator", "DriftCompensation"},
 }
 FID_COMPANION_SUBTYPES = {"navFid", "orig", "spiral"}
 
