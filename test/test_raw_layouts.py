@@ -291,3 +291,122 @@ def test_a_fid_companion_is_shaped_into_acquisitions(tmp_path):
 
     assert companion.dim_type == ["sample", "acquisition"]
     assert companion.data.shape == (digitized, acquisitions)
+
+
+def test_bipolar_mge_reverses_odd_scans_per_receiver_and_round_trips(tmp_path):
+    """Spec 6.2/10.1 (#223): One_scan REV_ALT_ROWS reverses odd echoes per receiver, not odd ky."""
+    read, phase, echoes, receivers = 4, 2, 2, 2
+    # Complex stream in storage order: (sample, receiver, scan) where scan runs echo then phase
+    stream = np.zeros((read, receivers, echoes * phase), dtype=np.complex128)
+    for scan in range(echoes * phase):
+        for ch in range(receivers):
+            stream[:, ch, scan] = (scan + 1) * 100 + (ch + 1) * 10 + np.arange(read) + 1j * (np.arange(read) + 1)
+    flat_complex = stream.reshape((read * receivers, echoes * phase), order="F")
+    stored = np.empty((2 * read * receivers, echoes * phase), dtype="<i4", order="F")
+    stored[0::2, :] = flat_complex.real.astype("<i4")
+    stored[1::2, :] = flat_complex.imag.astype("<i4")
+
+    path = write_fid(
+        tmp_path / "26",
+        acqp={
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "AQ_mod": "qdig",
+            "ACQ_dim": 2,
+            "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+            "ACQ_size": np.array([2 * read, phase]),
+            "ACQ_phase_factor": 1,
+            "ACQ_scan_size": "One_scan",
+            "ACQ_obj_order": np.arange(echoes),
+            "PULPROG": "<MGE.ppg>",
+            "NI": echoes,
+            "NR": 1,
+        },
+        method={
+            "Method": "<Bruker:MGE>",
+            "PVM_DigNp": read,
+            "PVM_EncMatrix": np.array([read, phase]),
+            "PVM_EncSteps1": np.arange(phase) - phase // 2,
+            "PVM_EncNReceivers": receivers,
+        },
+        data=stored.flatten(order="F"),
+    )
+    write_jcampdx(path.parent / "pdata" / "1" / "reco", {"RECO_inp_order": "REV_ALT_ROWS", "RecoReverseSegment": 0})
+
+    with pytest.warns(RuntimeWarning, match="RECO_inp_order=.*disagrees with scheme_id"):
+        dataset = Dataset(path)
+
+    # Shape is (read, phase, object/echo, repetition, channel)
+    assert dataset.data.shape == (read, phase, echoes, 1, receivers)
+    for p in range(phase):
+        for ch in range(receivers):
+            # Even echo (scan = 2*p): unreversed; receiver order preserved
+            assert np.array_equal(dataset.data[:, p, 0, 0, ch], stream[:, ch, 2 * p])
+            # Odd echo (scan = 2*p + 1): reversed along readout only, same receiver
+            assert np.array_equal(dataset.data[:, p, 1, 0, ch], stream[::-1, ch, 2 * p + 1])
+
+    # Exact deserialize -> serialize round-trip
+    reserialized = dataset._schema.serialize(dataset.data, dataset._schema.layouts)
+    assert np.array_equal(reserialized, stored)
+
+
+def test_multishot_epi_reverses_in_train_before_ky_sort_with_odd_segment_and_round_trips(tmp_path):
+    """Spec 6.2/10.2 (#223): EPI reverses before ky sort and restarts parity every RecoReverseSegment."""
+    read, segments, train_len = 4, 2, 3  # odd train length: 2 shots x 3 echoes = 6 lines
+    phase = segments * train_len
+    # Interleaved multi-shot acquisition order: shot 0 gets ky = -3, -1, 1; shot 1 gets ky = -2, 0, 2
+    enc_steps = np.array([-3, -1, 1, -2, 0, 2])
+    # In acquisition order, each block is one shot of `train_len` lines: (read * train_len, segments)
+    acq_lines = np.zeros((read, phase), dtype=np.complex128)
+    for line in range(phase):
+        acq_lines[:, line] = (line + 1) * 10 + np.arange(read) + 1j * (np.arange(read) + 1)
+
+    stored_blocks = acq_lines.reshape((read * train_len, segments), order="F")
+    stored = np.empty((2 * read * train_len, segments), dtype="<i4", order="F")
+    stored[0::2, :] = stored_blocks.real.astype("<i4")
+    stored[1::2, :] = stored_blocks.imag.astype("<i4")
+
+    path = write_fid(
+        tmp_path / "16",
+        acqp={
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "AQ_mod": "qdig",
+            "ACQ_dim": 2,
+            "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+            "ACQ_size": np.array([2 * read * train_len, segments]),
+            "ACQ_phase_factor": train_len,
+            "ACQ_scan_size": "ACQ_phase_factor_scans",
+            "ACQ_obj_order": 0,
+            "PULPROG": "<EPI.ppg>",
+            "NI": 1,
+            "NR": 1,
+        },
+        method={
+            "Method": "<Bruker:EPI>",
+            "NSegments": segments,
+            "PVM_EpiNEchoes": train_len,
+            "PVM_DigNp": read * train_len,
+            "PVM_EncMatrix": np.array([read, phase]),
+            "PVM_EncSteps1": enc_steps,
+            "PVM_EncNReceivers": 1,
+        },
+        data=stored.flatten(order="F"),
+    )
+    write_jcampdx(path.parent / "pdata" / "1" / "reco", {"RECO_inp_order": "REV_ALT_ROWS", "RecoReverseSegment": train_len})
+
+    dataset = Dataset(path)
+    assert dataset.data.shape == (read, phase, 1, 1, 1)
+
+    # Expected: reverse acq lines where (line % 3) % 2 == 1 -> lines 1 and 4 ONLY
+    # (line 3 is echo 0 of shot 1 and must NOT be reversed), then sort by enc_steps
+    expected_acq = acq_lines.copy()
+    expected_acq[:, [1, 4]] = expected_acq[::-1, [1, 4]]
+    expected_sorted = expected_acq[:, np.argsort(enc_steps)]
+    assert np.array_equal(dataset.data[:, :, 0, 0, 0], expected_sorted)
+
+    # Exact deserialize -> serialize round-trip
+    reserialized = dataset._schema.serialize(dataset.data, dataset._schema.layouts)
+    assert np.array_equal(reserialized, stored)
