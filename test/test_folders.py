@@ -1,5 +1,6 @@
 import copy
 import pickle
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -219,3 +220,52 @@ def test_study_get_dataset_still_raises_when_an_experiment_has_no_raw_data(tmp_p
 
     with pytest.raises(KeyError, match="fid"):
         Study(study).get_dataset("26")
+
+
+def test_folder_accepts_zipfile_archive_root_for_pvdatasets(tmp_path):
+    """Spec 1.3/13.1: `zipfile.Path(zf)` archive root has `is_dir() == True` and `exists() == False`."""
+    archive = tmp_path / "study.PvDatasets"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("my_study/subject", "##TITLE=Parameter List\n##JCAMPDX=4.24\n##DATATYPE=Parameter Values\n##$SUBJECT_id=( 60 )\n<phantom>\n##END=\n")
+        zf.writestr("my_study/1/acqp", "##TITLE=Parameter List\n##JCAMPDX=4.24\n##DATATYPE=Parameter Values\n##$ACQ_scan_name=( 64 )\n<scan1>\n##END=\n")
+
+    with zipfile.ZipFile(archive) as zf:
+        root = Folder(zipfile.Path(zf), dataset_state={"parameter_files": [], "property_files": [], "load": 0})
+        assert len(root.get_study_list()) == 1
+        assert len(root.get_experiment_list()) == 1
+
+
+def test_folder_make_tree_does_not_probe_accepted_datasets_as_jcampdx(tmp_path, monkeypatch):
+    """Once a binary file is accepted as a Dataset, make_tree must not re-open it as JCAMP-DX."""
+    write_jcampdx(tmp_path / "acqp", {"ACQ_word_size": "_32_BIT", "BYTORDA": "little"})
+    write_binary(tmp_path / "fid", np.zeros(8, dtype="<i4"), np.dtype("<i4"))
+
+    probed = []
+    real_jcampdx = Folder.make_tree.__globals__["JCAMPDX"]
+
+    def spy_jcampdx(path, *args, **kwargs):
+        probed.append(Path(path).name)
+        return real_jcampdx(path, *args, **kwargs)
+
+    monkeypatch.setattr("brukerapi.folders.JCAMPDX", spy_jcampdx)
+    folder = Folder(tmp_path, recursive=False, dataset_state={"parameter_files": [], "property_files": [], "load": 0})
+
+    assert any(isinstance(child, Dataset) and child.path.name == "fid" for child in folder.children)
+    assert "fid" not in probed
+
+
+def test_folder_skips_dataset_with_unreadable_acqp_instead_of_aborting(tmp_path):
+    """Spec 1.3: an unreadable `acqp` inside an aborted or `900000/` dir must not abort tree traversal."""
+    bad_exp = tmp_path / "900000"
+    write_jcampdx(bad_exp / "method", {"Method": ["<Bruker:FieldMap>"]})
+    (bad_exp / "acqp").write_bytes(b"not a jcampdx file\xff\xfe")
+    (bad_exp / "rawdata.job0").write_bytes(b"\x00" * 32)
+
+    good_exp = tmp_path / "1"
+    write_jcampdx(good_exp / "acqp", {"ACQ_scan_name": ["<good>"]})
+
+    with pytest.warns(RuntimeWarning, match="Skipping invalid dataset.*rawdata.job0"):
+        folder = Folder(tmp_path)
+
+    assert {exp.path.name for exp in folder.get_experiment_list()} == {"900000", "1"}
+    assert not folder["900000"].get_dataset_list()
