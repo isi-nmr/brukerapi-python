@@ -265,6 +265,85 @@ def test_the_procno_spectroscopy_fids_are_interleaved_float64(tmp_path, stem):
     assert np.array_equal(dataset.data, spectrum)
 
 
+def test_fid_proc_supports_multivoxel_csi_slices_and_repetitions(tmp_path):
+    """Spec 3.5: fid_proc.64 layout is nPoints x nSlices x nPh1 x nPh2 x nRep."""
+    points, slices, ph1, ph2, reps = 6, 2, 3, 4, 2
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        tmp_path / "1" / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.6>"],
+            "ACQ_dim": 3,
+            "BYTORDA": "little",
+            "NSLICES": slices,
+            "NR": reps,
+        },
+    )
+    write_jcampdx(
+        tmp_path / "1" / "method",
+        {"PVM_SpecMatrix": points, "PVM_Matrix": np.array([ph1, ph2]), "PVM_EncNReceivers": 4},
+    )
+    expected = (np.arange(1, points * slices * ph1 * ph2 * reps + 1, dtype=np.float64) + 1j * np.arange(1001, 1001 + points * slices * ph1 * ph2 * reps, dtype=np.float64)).reshape(
+        (points, slices, ph1, ph2, reps), order="F"
+    )
+    flat = expected.reshape(-1, order="F")
+    interleaved = np.empty(2 * flat.size, dtype="<f8")
+    interleaved[0::2] = flat.real
+    interleaved[1::2] = flat.imag
+    write_binary(proc / "fid_proc.64", interleaved, np.dtype("<f8"))
+
+    dataset = Dataset(proc / "fid_proc.64")
+
+    assert dataset.shape_final == (points, slices, ph1, ph2, reps)
+    assert dataset.shape_storage == (2 * flat.size,)
+    assert dataset.dim_type == ["k_space_encode_step_0", "slice", "k_space_encode_step_1", "k_space_encode_step_2", "repetition"]
+    assert np.array_equal(dataset.data, expected)
+
+    roundtrip = tmp_path / "roundtrip" / "fid_proc.64"
+    roundtrip.parent.mkdir()
+    dataset.write(roundtrip)
+    assert roundtrip.read_bytes() == (proc / "fid_proc.64").read_bytes()
+
+
+def test_svs_fid_proc_ignores_unused_pvm_matrix_and_refscan_stays_1d(tmp_path):
+    """Spec 3.5: SVS (ACQ_dim=1) ignores default PVM_Matrix=128; fid_refscan.64 is 1-D even when NR>1."""
+    points, reps = 8, 4
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        tmp_path / "1" / "acqp",
+        {"ACQ_sw_version": ["<PV-360.3.5>"], "ACQ_dim": 1, "BYTORDA": "little", "NSLICES": 1, "NR": reps},
+    )
+    write_jcampdx(
+        tmp_path / "1" / "method",
+        {"PVM_SpecMatrix": points, "PVM_Matrix": 128, "PVM_EncNReceivers": 4},
+    )
+
+    proc_data = (np.arange(points * reps, dtype=np.float64) + 1j * np.arange(100, 100 + points * reps, dtype=np.float64)).reshape((points, reps), order="F")
+    proc_interleaved = np.empty(2 * proc_data.size, dtype="<f8")
+    proc_interleaved[0::2] = proc_data.reshape(-1, order="F").real
+    proc_interleaved[1::2] = proc_data.reshape(-1, order="F").imag
+    write_binary(proc / "fid_proc.64", proc_interleaved, np.dtype("<f8"))
+
+    ref_data = np.arange(points, dtype=np.float64) + 1j * np.arange(50, 50 + points, dtype=np.float64)
+    ref_interleaved = np.empty(2 * points, dtype="<f8")
+    ref_interleaved[0::2] = ref_data.real
+    ref_interleaved[1::2] = ref_data.imag
+    write_binary(proc / "fid_refscan.64", ref_interleaved, np.dtype("<f8"))
+
+    ds_proc = Dataset(proc / "fid_proc.64")
+    ds_ref = Dataset(proc / "fid_refscan.64")
+
+    assert ds_proc.data.shape == (points, reps)
+    assert ds_proc.dim_type == ["k_space_encode_step_0", "repetition"]
+    assert np.array_equal(ds_proc.data, proc_data)
+
+    assert ds_ref.data.shape == (points,)
+    assert ds_ref.dim_type == ["k_space_encode_step_0"]
+    assert np.array_equal(ds_ref.data, ref_data)
+
+
 def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     """Spec 3.1: Nchan is the number of active receiver channels, with no
     spectroscopy exception.
@@ -301,3 +380,37 @@ def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):
     assert dataset.channels == receivers
     # spec 3.1: the per-scan block holds every active channel's samples
     assert dataset.acq_length == 2 * points * receivers
+
+
+def test_2dseq_float32_serialize_preserves_fractional_values(tmp_path):
+    """Spec 3.4 / 6.10: _32BIT_FLOAT 2dseq serialization must not round to integers."""
+    pixels = np.array([[0.125, 1.75], [-2.375, 42.625]], dtype="<f4")
+    slope, offset = 2.5, -1.25
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.6>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 1,
+            "VisuCoreWordType": "_32BIT_FLOAT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.array([slope]),
+            "VisuCoreDataOffs": np.array([offset]),
+        },
+    )
+    write_binary(proc / "2dseq", pixels, np.dtype("<f4"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert np.allclose(dataset.data[..., 0], pixels * slope + offset)
+
+    out_path = tmp_path / "out" / "2dseq"
+    out_path.parent.mkdir()
+    dataset.write(out_path)
+    reloaded = Dataset(out_path)
+    assert np.allclose(reloaded.data, dataset.data, atol=1e-6)
+    assert np.array_equal(np.fromfile(out_path, dtype="<f4").reshape((2, 2), order="F"), pixels)

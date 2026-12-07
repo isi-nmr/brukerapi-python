@@ -205,9 +205,92 @@ def test_spectroscopy_labels_objects_and_repetitions(tmp_path):
     dataset = Dataset(path)
     bart = dataset.to_kspace(bart=True)
 
-    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition"]
-    assert dataset.data.shape == (4, objects, repetitions)
+    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
+    assert dataset.data.shape == (4, objects, repetitions, 1)
     assert [(axis, size) for axis, size in enumerate(bart.shape) if size > 1] == [(0, 4), (9, repetitions), (13, objects)]
+
+
+def test_multichannel_spectroscopy_and_csi_layouts_and_roundtrip(tmp_path):
+    """Spec 3.1 / 5.2: SPECTROSCOPY and CSI preserve channels, NI, and NR axes."""
+    points, receivers, objects, repetitions = 4, 2, 2, 3
+    spec_path = write_fid(
+        tmp_path / "spec_2ch",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": "Spectroscopic",
+            "ACQ_size": np.array([2 * points]),
+            "PULPROG": "<PRESS.ppg>",
+            "NI": objects,
+            "NR": repetitions,
+        },
+        method={"Method": "<Bruker:PRESS>", "PVM_DigNp": points, "PVM_EncNReceivers": receivers},
+        blocks=objects * repetitions,
+    )
+    spec = Dataset(spec_path)
+    assert spec.data.shape == (points, objects, repetitions, receivers)
+    assert spec.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
+    spec_out = tmp_path / "spec_out" / "fid"
+    spec_out.parent.mkdir()
+    spec.write(spec_out)
+    assert spec_out.read_bytes() == spec_path.read_bytes()
+
+    sx, sy = 3, 2
+    csi_path = kblock_fid(
+        tmp_path / "csi_2ch",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_block_size": "Standard_KBlock_Format",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 3,
+            "ACQ_dim_desc": Verbatim("( 3 )\nSpectroscopic Spatial Spatial"),
+            "ACQ_size": np.array([2 * points, sx, sy]),
+            "PULPROG": "<CSI.ppg>",
+            "NI": objects,
+            "NR": repetitions,
+        },
+        method={"Method": "<Bruker:CSI>", "PVM_DigNp": points, "PVM_EncNReceivers": receivers},
+        blocks=sx * sy * objects * repetitions,
+        samples_per_block=2 * points * receivers,
+    )
+    csi = Dataset(csi_path)
+    assert csi.data.shape == (points, sx, sy, objects, repetitions, receivers)
+    assert csi.dim_type == ["k_space_encode_step_0", "k_space_encode_step_1", "k_space_encode_step_2", "object", "repetition", "channel"]
+    csi_out = tmp_path / "csi_out" / "fid"
+    csi_out.parent.mkdir()
+    csi.write(csi_out)
+    assert csi_out.read_bytes() == csi_path.read_bytes()
+
+
+def test_pv360_spectroscopy_fid_uses_acq_jobs_scan_size(tmp_path):
+    """PV360 SVS fid files use ACQ_jobs[0][0] (not placeholder ACQ_size=1024) and store channel-combined data."""
+    points, repetitions = 8, 3
+    samples = np.arange(1, 2 * points * repetitions + 1, dtype="<i4")
+    experiment = tmp_path / "pv360_svs"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.5>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": "Spectroscopic",
+            "ACQ_size": 1024,
+            "PULPROG": "<PRESS.ppg>",
+            "NI": 1,
+            "NR": repetitions,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * points}, 1, 4, {repetitions}, 101, 5000, {repetitions}, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(experiment / "method", {"Method": "<Bruker:PRESS>", "PVM_SpecMatrix": points, "PVM_EncNReceivers": 4})
+    path = write_binary(experiment / "fid", samples, np.dtype("<i4"))
+    dataset = Dataset(path)
+    assert dataset.data.shape == (points, 1, repetitions, 1)
+    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
 
 
 def test_field_map_labels_echoes_and_counts_repetitions(tmp_path):

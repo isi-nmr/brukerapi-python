@@ -736,9 +736,9 @@ class SchemaRawdata(Schema):
             data = self._dataset._data
 
         scheme_id = self._dataset._infer_scheme_id()
-        if scheme_id is not None:
+        if scheme_id not in (None, "CART_2D", "CART_3D"):
             raise UnknownAcqSchemeException(
-                f"rawdata-to-k-space is currently supported only for Cartesian PV-360 jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
+                f"rawdata-to-k-space is currently supported only for Cartesian rawdata jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
             )
 
         encoded_dim = self._dataset._parameter_value("ACQ_dim")
@@ -1051,11 +1051,10 @@ class Schema2dseq(Schema):
                 data[..., frame] -= float(offset[frame])
                 data[..., frame] /= float(slope[frame])
 
-        if dir == "BW":
+        if dir == "BW" and np.issubdtype(self._dataset.numpy_dtype, np.integer):
             data = np.round(data)
-            if np.issubdtype(self._dataset.numpy_dtype, np.integer):
-                dtype_limits = np.iinfo(self._dataset.numpy_dtype)
-                data = np.clip(data, dtype_limits.min, dtype_limits.max)
+            dtype_limits = np.iinfo(self._dataset.numpy_dtype)
+            data = np.clip(data, dtype_limits.min, dtype_limits.max)
 
         return data
 
