@@ -73,8 +73,19 @@
         ]
     },
     {
+        "cmd": "np.dtype('uint8')",
+        "conditions": [
+          ["#VisuCoreWordType",["_8BIT_UNSGN_INT"]]
+        ],
+        "comment": "spec 7.2/7.3: byte order is irrelevant for 1-byte pixels, so _8BIT_UNSGN_INT works when VisuCoreByteOrder is omitted"
+    },
+    {
         "cmd": "np.dtype({'_32BIT_SGN_INT':'int32','_16BIT_SGN_INT':'int16','_32BIT_FLOAT':'float32','_8BIT_UNSGN_INT':'uint8'}[#RECO_wordtype]).newbyteorder('<' if #RECO_byte_order=='littleEndian' else '>')",
         "conditions": ["#RECO_wordtype in ['_32BIT_SGN_INT','_16BIT_SGN_INT','_32BIT_FLOAT','_8BIT_UNSGN_INT']", "#RECO_byte_order in ['littleEndian','bigEndian']"]
+    },
+    {
+        "cmd": "np.dtype('uint8')",
+        "conditions": ["#RECO_wordtype=='_8BIT_UNSGN_INT'"]
     },
     {
         "cmd": "np.dtype(DATTYPE_WORD_TYPES[str(#DATTYPE)]).newbyteorder('>' if int(np.atleast_1d(#PR_STA)[15]) else '<')",

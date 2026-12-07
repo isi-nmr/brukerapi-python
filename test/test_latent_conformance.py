@@ -414,3 +414,228 @@ def test_2dseq_float32_serialize_preserves_fractional_values(tmp_path):
     reloaded = Dataset(out_path)
     assert np.allclose(reloaded.data, dataset.data, atol=1e-6)
     assert np.array_equal(np.fromfile(out_path, dtype="<f4").reshape((2, 2), order="F"), pixels)
+
+
+def test_broadcast_visu_core_transposition_applies_to_all_frames(tmp_path):
+    """Spec 7.2 / 7.4: a length-1 VisuCoreTransposition applies to every frame, not only frame 0."""
+    rows, cols, frames = 2, 3, 3
+    # Each frame is stored transposed as (cols, rows) in Fortran order.
+    expected = np.stack([np.arange(f * 10, f * 10 + rows * cols, dtype="<i2").reshape((rows, cols), order="F") for f in range(frames)], axis=-1)
+    stored = np.stack([expected[..., f].T.reshape((rows, cols), order="F") for f in range(frames)], axis=-1)
+
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.6>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([rows, cols]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 15.0]),
+            "VisuCoreFrameCount": frames,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.ones(frames),
+            "VisuCoreDataOffs": np.zeros(frames),
+            "VisuCoreTransposition": np.array([1]),
+            "VisuFGOrderDescDim": 1,
+            "VisuFGOrderDesc": Verbatim(f"( 1 )\n({frames}, <FG_SLICE>, <>, 0, 0)"),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert np.array_equal(dataset.data, expected)
+
+    out = tmp_path / "out" / "2dseq"
+    out.parent.mkdir()
+    dataset.write(out)
+    assert out.read_bytes() == (proc / "2dseq").read_bytes()
+
+
+def test_complex_2dseq_reco_scale_fallback_duplicates_half_length_arrays(tmp_path):
+    """Spec 3.4 / 6.11: COMPLEX_IMAGE falling back to RECO_map_slope/offset has K=frames//2 entries."""
+    slices = 2
+    real = np.array([[[10, 20], [30, 40]], [[50, 60], [70, 80]]], dtype="<i2").transpose(1, 2, 0)
+    imag = np.array([[[1, 2], [3, 4]], [[5, 6], [7, 8]]], dtype="<i2").transpose(1, 2, 0)
+    stored = np.concatenate((real, imag), axis=2)
+
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<6.0.1>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 2 * slices,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuFGOrderDescDim": 2,
+            "VisuFGOrderDesc": Verbatim(f"( 2 )\n({slices}, <FG_SLICE>, <>, 0, 0) (2, <FG_COMPLEX>, <>, 0, 0)"),
+        },
+    )
+    write_jcampdx(
+        proc / "reco",
+        {
+            "RECO_image_type": "COMPLEX_IMAGE",
+            "RECO_map_slope": np.array([0.5, 0.25]),
+            "RECO_map_offset": np.array([1.0, -2.0]),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    dataset = Dataset(proc / "2dseq")
+    expected_real = np.stack([real[..., 0] / 0.5 + 1.0, real[..., 1] / 0.25 - 2.0], axis=2)
+    expected_imag = np.stack([imag[..., 0] / 0.5 + 1.0, imag[..., 1] / 0.25 - 2.0], axis=2)
+    assert np.allclose(dataset.data, expected_real + 1j * expected_imag)
+
+    ra = Dataset(proc / "2dseq", mmap=True)
+    assert np.allclose(ra.data[:, :, 1], expected_real[:, :, 1] + 1j * expected_imag[:, :, 1])
+
+
+def test_8bit_unsigned_2dseq_loads_without_byte_order(tmp_path):
+    """Spec 7.2 / 7.3: _8BIT_UNSGN_INT does not require VisuCoreByteOrder."""
+    pixels = np.array([[1, 2], [250, 255]], dtype="u1")
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<6.0.1>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": 1,
+            "VisuCoreWordType": "_8BIT_UNSGN_INT",
+            "VisuCoreDataSlope": np.array([1.0]),
+            "VisuCoreDataOffs": np.array([0.0]),
+        },
+    )
+    write_binary(proc / "2dseq", pixels, np.dtype("u1"))
+
+    dataset = Dataset(proc / "2dseq")
+    assert dataset.numpy_dtype == np.dtype("uint8")
+    assert np.array_equal(dataset.data[..., 0], pixels)
+
+
+def test_disk_reverse_slice_order_random_access_frame_group_values_and_array_param(tmp_path):
+    """Spec 7.2 / 7.3 / 7.4: disk_reverse_slice_order aligns mmap random access,
+    frame_group_values, and array-valued VisuCoreDiskSliceOrder with data and affine."""
+    slices = 5
+    # Disk slices 0..4 hold pixel values 0..4; reversed logical slices 0..4 hold 4..0.
+    stored = np.stack([np.full((2, 2), s, dtype="<i2") for s in range(slices)], axis=2)
+    positions = np.array([[0.0, 0.0, float(s)] for s in range(slices)])
+    orientations = np.tile(np.array([1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0]), (slices, 1))
+
+    proc = tmp_path / "1" / "pdata" / "1"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.6>"],
+            "VisuCoreDim": 2,
+            "VisuCoreSize": np.array([2, 2]),
+            "VisuCoreDimDesc": Verbatim("( 2 )\nspatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0]),
+            "VisuCoreFrameCount": slices,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.ones(slices),
+            "VisuCoreDataOffs": np.zeros(slices),
+            "VisuCorePosition": positions,
+            "VisuCoreOrientation": orientations,
+            # Array-valued VisuCoreDiskSliceOrder (permitted since PV360 3.5)
+            "VisuCoreDiskSliceOrder": Verbatim("( 1 )\ndisk_reverse_slice_order"),
+            "VisuFGOrderDescDim": 1,
+            "VisuFGOrderDesc": Verbatim(f"( 1 )\n({slices}, <FG_SLICE>, <>, 0, 2)"),
+            "VisuGroupDepVals": Verbatim("( 2 )\n(<VisuCorePosition>, 0) (<VisuCoreOrientation>, 0)"),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    full = Dataset(proc / "2dseq")
+    ra = Dataset(proc / "2dseq", mmap=True)
+
+    assert [int(full.data[0, 0, s]) for s in range(slices)] == [4, 3, 2, 1, 0]
+    assert np.array_equal(ra.data[:, :, 0], full.data[:, :, 0])
+    assert np.array_equal(ra.data[:, :, -1], full.data[:, :, -1])
+    assert np.array_equal(ra.data[:, :, 1:4], full.data[:, :, 1:4])
+    assert np.array_equal(ra.data[:, :, 0:5:2], full.data[:, :, 0:5:2])
+
+    fg_positions = full.frame_group_values["VisuCorePosition"]
+    assert np.allclose(fg_positions[0, 0, :, 2], [4.0, 3.0, 2.0, 1.0, 0.0])
+    assert np.allclose(fg_positions[0, 0, 0], full.affine[:3, 3])
+
+
+@pytest.mark.parametrize("index", [5, -6, np.int64(5), np.int64(-6)])
+def test_mmap_reversed_slice_rejects_out_of_bounds_index(tmp_path, index):
+    path = write_2dseq(
+        tmp_path / "1" / "pdata" / "1",
+        frame_groups=(("FG_SLICE", 5),),
+        extra={"VisuCoreDiskSliceOrder": "disk_reverse_slice_order"},
+    )
+    dataset = Dataset(path, mmap=True)
+
+    with pytest.raises(IndexError):
+        dataset.data[:, :, index]
+
+
+def test_mmap_reversed_complex_slices_can_be_read_repeatedly(tmp_path):
+    disk_values = np.arange(10, dtype=np.int16).reshape(1, 1, 2, 5, order="F")
+    path = write_2dseq(
+        tmp_path / "1" / "pdata" / "1",
+        size=(2, 2),
+        frame_groups=(("FG_COMPLEX", 2), ("FG_SLICE", 5)),
+        extra={"VisuCoreDiskSliceOrder": "disk_reverse_slice_order"},
+        data=np.broadcast_to(disk_values, (2, 2, 2, 5)),
+    )
+    dataset = Dataset(path, mmap=True)
+
+    for _ in range(2):
+        np.testing.assert_array_equal(dataset.data[:, :, :, 0:1], np.full((2, 2, 1), 8 + 9j))
+
+    np.testing.assert_array_equal(dataset.data[:, :, :, 0], np.full((2, 2), 8 + 9j))
+    np.testing.assert_array_equal(dataset.data[:, :, 0, ::2], np.broadcast_to([8, 4, 0], (2, 2, 3)))
+    np.testing.assert_array_equal(dataset.data[:, :, :, ::2], np.broadcast_to([8 + 9j, 4 + 5j, 1j], (2, 2, 3)))
+
+
+def test_3d_multipackage_disk_reverse_slice_order_flips_spatial_axis_2_not_fg_slice(tmp_path):
+    """Spec 1.3 / 7.2: 3-D multi-package 2dseq (VisuCoreDim=3 + FG_SLICE) reverses
+    the 3rd spatial axis (axis=2), not the volume/package axis (axis=3)."""
+    nx, ny, nz, nvols = 2, 2, 3, 2
+    stored = np.zeros((nx, ny, nz, nvols), dtype="<i2")
+    for vol in range(nvols):
+        for z in range(nz):
+            stored[:, :, z, vol] = 100 * (vol + 1) + z
+
+    proc = tmp_path / "1" / "pdata" / "2"
+    proc.mkdir(parents=True)
+    write_jcampdx(
+        proc / "visu_pars",
+        {
+            "VisuCreatorVersion": ["<360.3.7>"],
+            "VisuCoreDim": 3,
+            "VisuCoreSize": np.array([nx, ny, nz]),
+            "VisuCoreDimDesc": Verbatim("( 3 )\nspatial spatial spatial"),
+            "VisuCoreExtent": np.array([10.0, 10.0, 15.0]),
+            "VisuCoreFrameCount": nvols,
+            "VisuCoreWordType": "_16BIT_SGN_INT",
+            "VisuCoreByteOrder": "littleEndian",
+            "VisuCoreDataSlope": np.ones(nvols),
+            "VisuCoreDataOffs": np.zeros(nvols),
+            "VisuCoreDiskSliceOrder": "disk_reverse_slice_order",
+            "VisuFGOrderDescDim": 1,
+            "VisuFGOrderDesc": Verbatim(f"( 1 )\n({nvols}, <FG_SLICE>, <>, 0, 0)"),
+        },
+    )
+    write_binary(proc / "2dseq", stored, np.dtype("<i2"))
+
+    dataset = Dataset(proc / "2dseq")
+    # Volume 0 stays at index 0, volume 1 stays at index 1, while z is reversed [2, 1, 0].
+    assert [int(dataset.data[0, 0, z, 0]) for z in range(nz)] == [102, 101, 100]
+    assert [int(dataset.data[0, 0, z, 1]) for z in range(nz)] == [202, 201, 200]

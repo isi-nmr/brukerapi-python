@@ -1483,6 +1483,14 @@ class Dataset:
     def data(self, value):
         self._data = value
 
+    def _is_disk_reverse_slice_order(self):
+        """Whether ``VisuCoreDiskSliceOrder`` requests reversed slice storage (spec 7.2/7.3)."""
+        value = self._parameter_value("VisuCoreDiskSliceOrder")
+        if value is None:
+            return False
+        values = np.atleast_1d(value).reshape(-1)
+        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+
     def _frame_geometry(self):
         """Per-frame ``(position, orientation)`` in the order the data array is in.
 
@@ -1503,8 +1511,7 @@ class Dataset:
         if orientation.shape[1] != 9 or position.shape[1] != 3:
             raise UnsupportedDatasetType(f"an image affine for {self.path}, whose frames carry no 3x3 orientation and 3-vector position (spec 7.2),")
 
-        disk_order = str(self._parameter_value("VisuCoreDiskSliceOrder", "")).lower()
-        if disk_order == "disk_reverse_slice_order" and int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1:
+        if self._is_disk_reverse_slice_order() and int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1:
             position = position[::-1]
             if orientation.shape[0] == position.shape[0]:
                 orientation = orientation[::-1]
@@ -1949,6 +1956,14 @@ class Dataset:
         axis_size = data_shape[axis]
         if (offset or shared) and parameter.ndim and parameter.shape[0] >= offset + axis_size:
             parameter = parameter[offset : offset + axis_size]
+        if (
+            self._is_disk_reverse_slice_order()
+            and int(self._parameter_value("VisuCoreDim", 2)) < 3
+            and str(self.dim_type[axis]).upper() == "FG_SLICE"
+            and parameter.ndim
+            and parameter.shape[0] == axis_size
+        ):
+            parameter = parameter[::-1]
         return self._align_to_frame_groups(parameter, [axis])
 
     def _align_to_frame_groups(self, parameter, parameter_axes):

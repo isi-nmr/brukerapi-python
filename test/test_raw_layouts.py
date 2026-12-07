@@ -493,3 +493,54 @@ def test_multishot_epi_reverses_in_train_before_ky_sort_with_odd_segment_and_rou
     # Exact deserialize -> serialize round-trip
     reserialized = dataset._schema.serialize(dataset.data, dataset._schema.layouts)
     assert np.array_equal(reserialized, stored)
+
+
+def test_3d_fid_reorders_second_phase_encode_axis_and_roundtrips(tmp_path):
+    """Spec 4.2 / 10.1: 3-D scans sort axis 2 by PVM_EncSteps2 and invert it on write()."""
+    read, phase, partitions = 4, 3, 4
+    steps1 = np.array([0, -1, 1])
+    steps2 = np.array([0, 1, -2, -1])
+    stored = np.zeros((2 * read, phase * partitions), dtype="<i4")
+    # Tag each acquired (p1, p2) line with its signed (k1, k2) step values.
+    for idx2, k2 in enumerate(steps2):
+        for idx1, k1 in enumerate(steps1):
+            shot = idx1 + phase * idx2
+            stored[0::2, shot] = 100 * (k2 + 10) + (k1 + 10)
+            stored[1::2, shot] = shot + 1
+
+    path = write_fid(
+        tmp_path / "cart3d",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 3,
+            "ACQ_dim_desc": Verbatim("( 3 )\nSpatial Spatial Spatial"),
+            "ACQ_size": np.array([2 * read, phase, partitions]),
+            "ACQ_phase_factor": 1,
+            "PULPROG": "<FLASH.ppg>",
+            "NI": 1,
+            "NR": 1,
+        },
+        method={
+            "Method": "<Bruker:FLASH>",
+            "PVM_DigNp": read,
+            "PVM_EncMatrix": np.array([read, phase, partitions]),
+            "PVM_EncNReceivers": 1,
+            "PVM_EncSteps1": steps1,
+            "PVM_EncSteps2": steps2,
+        },
+        data=stored.flatten(order="F"),
+    )
+
+    dataset = Dataset(path)
+    assert dataset.data.shape == (read, phase, partitions, 1, 1)
+    for sorted_i2, k2 in enumerate(np.sort(steps2)):
+        for sorted_i1, k1 in enumerate(np.sort(steps1)):
+            assert np.all(dataset.data[:, sorted_i1, sorted_i2, 0, 0].real == 100 * (k2 + 10) + (k1 + 10))
+
+    roundtrip = tmp_path / "roundtrip" / "fid"
+    roundtrip.parent.mkdir()
+    dataset.write(roundtrip)
+    assert roundtrip.read_bytes() == path.read_bytes()
