@@ -459,6 +459,38 @@ def test_disk_reverse_slice_order_random_access_frame_group_values_and_array_par
     assert np.allclose(fg_positions[0, 0, 0], full.affine[:3, 3])
 
 
+@pytest.mark.parametrize("index", [5, -6, np.int64(5), np.int64(-6)])
+def test_mmap_reversed_slice_rejects_out_of_bounds_index(tmp_path, index):
+    path = write_2dseq(
+        tmp_path / "1" / "pdata" / "1",
+        frame_groups=(("FG_SLICE", 5),),
+        extra={"VisuCoreDiskSliceOrder": "disk_reverse_slice_order"},
+    )
+    dataset = Dataset(path, mmap=True)
+
+    with pytest.raises(IndexError):
+        dataset.data[:, :, index]
+
+
+def test_mmap_reversed_complex_slices_can_be_read_repeatedly(tmp_path):
+    disk_values = np.arange(10, dtype=np.int16).reshape(1, 1, 2, 5, order="F")
+    path = write_2dseq(
+        tmp_path / "1" / "pdata" / "1",
+        size=(2, 2),
+        frame_groups=(("FG_COMPLEX", 2), ("FG_SLICE", 5)),
+        extra={"VisuCoreDiskSliceOrder": "disk_reverse_slice_order"},
+        data=np.broadcast_to(disk_values, (2, 2, 2, 5)),
+    )
+    dataset = Dataset(path, mmap=True)
+
+    for _ in range(2):
+        np.testing.assert_array_equal(dataset.data[:, :, :, 0:1], np.full((2, 2, 1), 8 + 9j))
+
+    np.testing.assert_array_equal(dataset.data[:, :, :, 0], np.full((2, 2), 8 + 9j))
+    np.testing.assert_array_equal(dataset.data[:, :, 0, ::2], np.broadcast_to([8, 4, 0], (2, 2, 3)))
+    np.testing.assert_array_equal(dataset.data[:, :, :, ::2], np.broadcast_to([8 + 9j, 4 + 5j, 1j], (2, 2, 3)))
+
+
 def test_3d_multipackage_disk_reverse_slice_order_flips_spatial_axis_2_not_fg_slice(tmp_path):
     """Spec 1.3 / 7.2: 3-D multi-package 2dseq (VisuCoreDim=3 + FG_SLICE) reverses
     the 3rd spatial axis (axis=2), not the volume/package axis (axis=3)."""

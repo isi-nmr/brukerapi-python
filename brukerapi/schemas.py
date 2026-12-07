@@ -967,7 +967,7 @@ class Schema2dseq(Schema):
         data = self._frames_to_framegroups(data, layouts)
         data = self._apply_disk_slice_order(data)
 
-        return self._combine_complex_frames(data)
+        return self._combine_complex_frames(data, update_metadata="mask" not in layouts)
 
     def _frame_group_axis(self, name):
         normalized_name = name.upper()
@@ -1004,7 +1004,7 @@ class Schema2dseq(Schema):
             return data
         return np.flip(data, axis=axis)
 
-    def _complex_frame_axis(self, data):
+    def _complex_frame_axis(self, shape):
         if not self._dataset._state.get("combine_complex", True):
             return None
 
@@ -1015,26 +1015,28 @@ class Schema2dseq(Schema):
                 image_type = np.atleast_1d(self._dataset._parameter_value("RECO_image_type", []))
                 if not any("COMPLEX_IMAGE" in str(value).upper() for value in image_type):
                     return None
-                axis = data.ndim - 1
+                axis = len(shape) - 1
 
-        if data.shape[axis] == 1:
+        if shape[axis] == 1:
             # a random-access selection of only the real or only the imaginary
             # component: there is nothing to combine, keep the axis as it is
             return None
-        if data.shape[axis] != 2:
-            raise InvalidDataset(f"complex 2dseq requires a two-element real/imag frame-group axis, got shape {data.shape} on axis {axis}")
+        if shape[axis] != 2:
+            raise InvalidDataset(f"complex 2dseq requires a two-element real/imag frame-group axis, got shape {shape} on axis {axis}")
         return axis
 
-    def _combine_complex_frames(self, data):
-        axis = self._complex_frame_axis(data)
+    def _combine_complex_frames(self, data, *, update_metadata=True):
+        axis = self._complex_frame_axis(data.shape)
         if axis is None:
             return data
         real = np.take(data, 0, axis=axis)
         imaginary = np.take(data, 1, axis=axis)
-        self._dataset._combined_complex_axis = axis
-        label_axis = self._frame_group_axis("FG_COMPLEX")
-        if label_axis is not None:
-            del self._dataset.dim_type[label_axis]
+        # Random-access reads keep using the original frame-group axes.
+        if update_metadata:
+            self._dataset._combined_complex_axis = axis
+            label_axis = self._frame_group_axis("FG_COMPLEX")
+            if label_axis is not None:
+                del self._dataset.dim_type[label_axis]
         return real + 1j * imaginary
 
     def _split_complex_frames(self, data, layouts):
@@ -1042,7 +1044,7 @@ class Schema2dseq(Schema):
         if data.shape == raw_shape:
             return data
 
-        axis = self._complex_frame_axis(np.empty(raw_shape))
+        axis = self._complex_frame_axis(raw_shape)
         if axis is None:
             return data
 
@@ -1152,6 +1154,8 @@ class Schema2dseq(Schema):
         mapped = list(slice_)
         if isinstance(sel, (int, np.integer)):
             index = int(sel) + size if sel < 0 else int(sel)
+            if not 0 <= index < size:
+                raise IndexError(f"index {sel} is out of bounds for axis {axis} with size {size}")
             mapped[axis] = size - 1 - index
             return tuple(mapped), None
         if isinstance(sel, slice):
@@ -1188,9 +1192,11 @@ class Schema2dseq(Schema):
 
         array_ra = self.deserialize(array_ra, layouts_ra)
 
+        selection_shape = layouts_ra["shape_final"]
+        combined_axis = self._complex_frame_axis(selection_shape) if array_ra.ndim < len(selection_shape) else None
+
         if post_fg_select is not None:
             axis, take_indices = post_fg_select
-            combined_axis = getattr(self._dataset, "_combined_complex_axis", None)
             if combined_axis is not None and combined_axis < axis:
                 axis -= 1
             array_ra = np.take(array_ra, take_indices, axis=axis)
@@ -1201,7 +1207,7 @@ class Schema2dseq(Schema):
         encoded_slice = tuple(slice(index, index + 1) if isinstance(index, int) else index for index in slice_[: self._dataset.encoded_dim])
         array_ra = array_ra[encoded_slice + (slice(None),) * (array_ra.ndim - self._dataset.encoded_dim)]
 
-        singletons = tuple(i for i, v in enumerate(slice_) if isinstance(v, (int, np.integer)))
+        singletons = tuple(axis - (combined_axis is not None and combined_axis < axis) for axis, index in enumerate(slice_) if isinstance(index, (int, np.integer)))
 
         return np.squeeze(array_ra, axis=singletons)
 
