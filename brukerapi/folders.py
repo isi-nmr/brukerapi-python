@@ -49,7 +49,7 @@ class Folder:
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["fid", "2dseq", "rawdata"]
+            dataset_index = ["fid", "2dseq", "rawdata", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
 
@@ -368,7 +368,7 @@ class Study(Folder):
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["fid", "2dseq", "rawdata"]
+            dataset_index = ["fid", "2dseq", "rawdata", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
         self.validate()
@@ -491,8 +491,7 @@ class Processing(Folder):
         path = as_path(path)
         if not path.is_dir():
             return False
-        existing_files = {f.name for f in path.iterdir()}
-        return bool({"visu_pars", "reco", "d3proc"} & existing_files)
+        return any((path / name).is_file() for name in ("visu_pars", "reco", "d3proc", "fid_proc.64", "fid_refscan.64"))
 
     def __init__(
         self,
@@ -514,20 +513,14 @@ class Processing(Folder):
             recursive = True
 
         if dataset_index is None:
-            dataset_index = ["2dseq"]
+            dataset_index = ["2dseq", "fid_proc", "fid_refscan"]
 
         self.path = as_path(path)
         self.validate()
         super().__init__(path, parent=parent, recursive=recursive, dataset_index=dataset_index, dataset_state=dataset_state)
 
     def validate(self):
-        """Validate whether the given path exists and leads to a :class:`Processing` folder.
-
-        Accepts ``visu_pars`` (ParaVision 5+) or legacy ``reco`` / ``d3proc``
-        files (experimental ParaVision 2.x-3.x support).
-
-        :raises: :obj:`.NotProcessingFolder`: if the path does not lead to a folder, or contains none of ``visu_pars``, ``reco``, or ``d3proc``
-        """
+        """Require a reconstruction parameter file or a processed spectroscopy binary."""
         if not self.is_processing_folder(self.path):
             raise NotProcessingFolder
 

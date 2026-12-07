@@ -96,11 +96,21 @@ def _resolve_requested_datasets(opt: str | None):
     return [name for name in _requested_dataset_names(opt) if (TEST_DATA_ROOT / name).is_dir()]
 
 
+def _iter_corpus_files(root):
+    """Walk the data tree without traversing Git internals or other hidden directories."""
+    for directory, subdirectories, filenames in os.walk(root):
+        subdirectories[:] = [name for name in subdirectories if not name.startswith(".")]
+        for filename in filenames:
+            path = Path(directory) / filename
+            if path.is_file():
+                yield path
+
+
 def _is_required_github_data_file(path: Path):
     # The NIfTI exports are the independent geometry oracle of test_geometry.py.
     # Leaving them as LFS pointers made that check skip itself in CI, so it was
     # green whatever it would have found.
-    return path.name in {"2dseq", "traj"} or path.name.startswith("rawdata.job") or path.suffix == ".nii"
+    return path.name in {"2dseq", "traj", "trajDC", "b0"} or path.name.startswith("rawdata.job") or path.suffix == ".nii"
 
 
 def _is_git_lfs_pointer(path: Path):
@@ -166,8 +176,8 @@ def _ensure_github_test_data(dataset_name: str):
         if fetch.returncode != 0 or checkout.returncode != 0:
             pytest.exit(f"GitHub test-data checkout failed: {fetch.stderr}{checkout.stderr}".strip(), returncode=1)
 
-    for path in dataset_dir.rglob("*"):
-        if path.is_file() and _is_required_github_data_file(path) and _is_git_lfs_pointer(path):
+    for path in _iter_corpus_files(dataset_dir):
+        if _is_required_github_data_file(path) and _is_git_lfs_pointer(path):
             _download_github_lfs_file(dataset_name, path)
 
 
