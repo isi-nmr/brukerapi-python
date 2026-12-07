@@ -8,6 +8,12 @@ The committed and CI-managed corpora cover ParaVision 5.1, 6.0.1, 7.0.0, and
 PV360 3.x. PV360 1.1 recipes are supported but the repository currently has no
 PV360 1.1 binary corpus.
 
+Legacy ParaVision 2.x–3.x support (``2dseq`` reconstructions carrying ``reco``
+and/or ``d3proc`` without ``visu_pars``, and experiments carrying ``imnd`` in
+place of ``method``) is **experimental** and validated primarily on synthetic
+tests and limited public legacy fixtures. Geometry affines require Visu
+parameters and are not derived from legacy ``reco``/``d3proc`` alone.
+
 Dataset types
 -------------
 
@@ -105,6 +111,12 @@ Data contract and limitations
   ``ACQ_obj_order`` is normalized on read; the axis it orders is labelled
   ``object``, because ``NI`` counts acquisition objects (slices x echoes x
   movie frames), not slices.
+* **Experimental legacy ParaVision 2.x–3.x support:** when ``visu_pars`` is
+  absent, ``2dseq`` reconstructions and :class:`~brukerapi.folders.Processing`
+  folders fall back to ``reco`` and/or ``d3proc`` (with optional ``acqp`` /
+  ``imnd``) for word type, byte order, shape, frame count, and RECO scaling;
+  experiments lacking ``method`` fall back to ``imnd``. This legacy path is
+  experimental and does not synthesize Visu image affines.
 * d3proc is an optional compatibility source for legacy/minimal 2dseq word
   type and image-size metadata after Visu and RECO metadata have been tried.
 * Which derived properties a dataset carries is version dependent, so a recipe

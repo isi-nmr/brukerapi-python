@@ -104,6 +104,7 @@ def test_dataset_rejects_nonprimary_and_unknown_subtypes(tmp_path, name):
         ("traj", "traj", ""),
         ("rawdata.job12", "rawdata", "job12"),
         ("rawdata.Navigator", "rawdata", "Navigator"),
+        ("rawdata.DriftCompensation", "rawdata", "DriftCompensation"),
     ],
 )
 def test_dataset_accepts_known_primary_binary_subtypes(tmp_path, name, dataset_type, subtype):

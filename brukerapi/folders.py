@@ -11,6 +11,7 @@ from .exceptions import (
     IncompleteDataset,
     InvalidDataset,
     InvalidJcampdxFile,
+    JcampdxFileError,
     JcampdxVersionError,
     NotADatasetDir,
     NotExperimentFolder,
@@ -61,11 +62,15 @@ class Folder:
         self.make_children_map()  # build lookup map after children exist
 
     def validate(self):
-        """Validate whether the given path exists an leads to a folder.
+        """Validate whether the given path exists and leads to a folder.
         :return:
         :raises :obj:`.NotADirectoryError`:
         """
-        if not self.path.is_dir() or not self.path.exists():
+        # Spec 1.3: .PvDatasets / .zip archives are traversed via zipfile.Path.
+        # In Python's stdlib zipfile.Path(zf) at the archive root returns
+        # is_dir() == True and exists() == False, while Path.is_dir() already
+        # requires existence for filesystem paths.
+        if not self.path.is_dir():
             raise NotADirectoryError
 
     def _set_dataset_state(self, passed):
@@ -231,7 +236,7 @@ class Folder:
                 if Experiment.contains(path, ["acqp"]):
                     children.append(Experiment(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
                     continue
-                if Processing.contains(path, ["visu_pars"]):
+                if Processing.is_processing_folder(path):
                     children.append(Processing(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
                     continue
                 children.append(Folder(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
@@ -249,7 +254,8 @@ class Folder:
                     else:
                         dataset = Dataset(path, **self._dataset_state)
                     children.append(dataset)
-                except InvalidDataset as error:
+                    continue
+                except (InvalidDataset, InvalidJcampdxFile, JcampdxFileError, JcampdxVersionError) as error:
                     warnings.warn(f"Skipping invalid dataset {path}: {error}", RuntimeWarning, stacklevel=2)
                     continue
                 except (UnsupportedDatasetType, IncompleteDataset, NotADatasetDir):
@@ -257,7 +263,7 @@ class Folder:
 
             try:
                 children.append(JCAMPDX(path, load=False))
-            except (InvalidJcampdxFile, JcampdxVersionError):
+            except (InvalidJcampdxFile, JcampdxFileError, JcampdxVersionError):
                 continue
 
         return children
@@ -473,6 +479,21 @@ class Experiment(Folder):
 
 
 class Processing(Folder):
+    """Representation of a Bruker processing (PROCNO) folder.
+
+    Contains ``visu_pars`` for ParaVision 5+, or ``reco`` / ``d3proc`` for
+    experimental legacy ParaVision 2.x-3.x reconstructions.
+    """
+
+    @staticmethod
+    def is_processing_folder(path: str | Path) -> bool:
+        """Return whether ``path`` looks like a PROCNO folder (``visu_pars``, or legacy ``reco``/``d3proc``)."""
+        path = as_path(path)
+        if not path.is_dir():
+            return False
+        existing_files = {f.name for f in path.iterdir()}
+        return bool({"visu_pars", "reco", "d3proc"} & existing_files)
+
     def __init__(
         self,
         path: str | Path,
@@ -500,19 +521,14 @@ class Processing(Folder):
         super().__init__(path, parent=parent, recursive=recursive, dataset_index=dataset_index, dataset_state=dataset_state)
 
     def validate(self):
-        """Validate whether the given path exists an leads to a :class:`Processing` folder.
+        """Validate whether the given path exists and leads to a :class:`Processing` folder.
 
-        :raises: :obj:`.NotProcessingFolder`: if the path does not lead to folder, or the folder does not contain an *visu_pars* file
+        Accepts ``visu_pars`` (ParaVision 5+) or legacy ``reco`` / ``d3proc``
+        files (experimental ParaVision 2.x-3.x support).
+
+        :raises: :obj:`.NotProcessingFolder`: if the path does not lead to a folder, or contains none of ``visu_pars``, ``reco``, or ``d3proc``
         """
-        if not self.path.is_dir():
-            raise NotProcessingFolder
-
-        if not self.contains(
-            self.path,
-            [
-                "visu_pars",
-            ],
-        ):
+        if not self.is_processing_folder(self.path):
             raise NotProcessingFolder
 
 

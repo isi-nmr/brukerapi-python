@@ -18,26 +18,21 @@
   ],
   "shape_final": [
     {
-      "cmd": "(int(np.prod(np.atleast_1d(#PVM_SpecMatrix))),)",
+      "cmd": "@fid_proc_shape",
       "conditions": [],
-      "comment": "spec 3.5: one complex float64 pair per spectral point, so the file is 8 * 2 * PVM_SpecMatrix bytes"
-    },
-    {
-      "cmd": "(int(file_size(self.path) // @numpy_dtype.itemsize // 2),)",
-      "conditions": [],
-      "comment": "PVM_SpecMatrix is a method parameter and need not be there; fall back on the file itself"
+      "comment": "spec 3.5: fid_proc.64 is nPoints x nSlices x nPh1 x nPh2 x nRep (1-D for SVS, multi-D for CSI/EPSI/multi-rep); fid_refscan.64 is the 1-D reference scan"
     }
   ],
   "shape_storage": [
     {
-      "cmd": "(2 * @shape_final[0],)",
+      "cmd": "(2 * int(np.prod(@shape_final)),)",
       "conditions": [],
-      "comment": "real and imaginary interleaved"
+      "comment": "real and imaginary interleaved across all complex elements"
     }
   ],
   "dim_type": [
     {
-      "cmd": ["'k_space_encode_step_0'"],
+      "cmd": "@fid_proc_dim_type",
       "conditions": []
     }
   ]

@@ -145,11 +145,12 @@ def test_ser_nc_scaling_applies_to_integer_payloads_and_supports_opt_out(tmp_pat
     assert np.array_equal(f_ds.data, f_values[0::2, :] + 1j * f_values[1::2, :])
 
 
+@pytest.mark.parametrize("parameter_file", ["acqus", "acqu"])
 @pytest.mark.parametrize("padded", [True, False])
-def test_topspin_acqus_only_1d_fid_loads_padded_and_unpadded(tmp_path, padded):
+def test_topspin_1d_fid_loads_padded_and_unpadded(tmp_path, padded, parameter_file):
     exp = tmp_path / "1"
     td = 300
-    write_jcampdx(exp / "acqus", {"TD": td, "DTYPA": 0, "BYTORDA": 0, "AQ_mod": 3, "NC": -2, "SW_h": 4000.0})
+    write_jcampdx(exp / parameter_file, {"TD": td, "DTYPA": 0, "BYTORDA": 0, "AQ_mod": 3, "NC": -2, "SW_h": 4000.0})
     dtype = np.dtype("<i4")
     if padded:
         stored, values = _make_padded_ser(td, (), dtype)
