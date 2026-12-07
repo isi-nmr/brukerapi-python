@@ -704,6 +704,59 @@ def test_acquisition_affine_of_a_pv360_head_supine_volume(tmp_path):
     assert np.allclose(affine[:3, :3], np.column_stack(((0.0, 0.0, -20 / 128), (15 / 96, 0.0, 0.0), (0.0, -12.5 / 80, 0.0))))
 
 
+def test_acquisition_affine_uses_acq_gradient_matrix_and_detects_pv360_without_sw_version(tmp_path):
+    """Spec 5.4 / 12: PV360 ACQ_GradientMatrix is accepted directly without warning,
+    and PV360 magnet-frame handling triggers from ACQ_GradientMatrix / ACQ_ScanPipeJobSettings
+    even when ACQ_sw_version is absent or only parameters are loaded."""
+    tilted = np.array([[-0.9993908270190958, 0.0, -0.03489949670250097], [0.0, 1.0, 0.0], [0.03489949670250097, 0.0, -0.9993908270190958]])
+    experiment = tmp_path / "pv360_grad"
+    acqp = {
+        "GO_raw_data_format": "GO_32BIT_SGN_INT",
+        "GO_block_size": "continuous",
+        "BYTORDA": "little",
+        "ACQ_dim": 2,
+        "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+        "ACQ_size": np.array([512, 256]),
+        "NI": 2,
+        "NR": 1,
+        "NSLICES": 2,
+        "ACQ_phase_factor": 1,
+        "PULPROG": ["<FLASH.ppg>"],
+        "ACQ_patient_pos": "Head_Prone",
+        "ACQ_obj_order": np.array([0, 1]),
+        "ACQ_GradientMatrix": np.asarray([tilted, tilted], dtype=float),
+        "ACQ_slice_offset": np.array([-5.7578, -4.7578]),
+        "ACQ_read_offset": np.array([0.0, 0.0]),
+        "ACQ_phase1_offset": np.array([0.9375, 0.9375]),
+        "ACQ_fov": np.array([2.0, 2.0]),
+        "ACQ_slice_thick": 0.7,
+    }
+    method = {"PVM_EncNReceivers": 1, "PVM_EncMatrix": np.array([256, 256]), "PVM_DigNp": 256}
+    fid = write_fid(experiment, acqp, method, blocks=2 * 256)
+
+    affine = Dataset(fid, load=LOAD_STAGES["parameters"]).acquisition_affine()
+    assert np.allclose(affine[:3, 3], (10.1949, 10.9375, -5.4053), atol=1e-4)
+
+    # Foot_Prone on PV360 maps magnet -> DICOM with identity P = VISU_DICOM_PV_MATRIX @ M_Foot_Prone.
+    foot_prone = write_acquisition(
+        tmp_path / "foot_prone",
+        version="PV-360.1.1",
+        patient_pos="Foot_Prone",
+        grad_matrix=[AXIAL],
+        obj_order=[0],
+        slice_offsets=[2.0],
+        fov=(40.0, 40.0),
+        matrix=(64, 64),
+    )
+    fp_affine = Dataset(foot_prone, load=LOAD_STAGES["parameters"]).acquisition_affine()
+    assert np.allclose(fp_affine[:3, 3], (20.0, 20.0, 2.0))
+    assert np.allclose(fp_affine[:3, :3], np.diag((-40 / 64, -40 / 64, 1.0)))
+
+    # Pre-PV6 (e.g. PV 3.0.1 / PV 4.0) 3D volume places partition N/2 at slab centre like PV 5.1.
+    pv3 = write_acquisition(tmp_path / "pv3", version="PV 3.0.1", grad_matrix=[AXIAL], obj_order=[0], slice_offsets=[0.0], fov=(50.0, 50.0, 50.0), matrix=(8, 8, 8), dim=3)
+    assert np.allclose(Dataset(pv3, load=LOAD_STAGES["properties"]).acquisition_affine()[:3, 3], (-25.0, -25.0, -25.0))
+
+
 def test_acquisition_affine_falls_back_to_the_method_slice_packages(tmp_path):
     """acqp is the primary source; a custom sequence may maintain only the GeoObject values.
 
@@ -811,3 +864,56 @@ def test_acquisition_affine_agrees_with_the_reconstruction(relative_path):
             acquired = round(fov[2] / np.linalg.norm(step))
             ends = (corner + step * (acquired - sizes[2]) / 2, corner + step * ((acquired + sizes[2]) / 2 - 1))
             assert min(np.linalg.norm(end - expected) for end in ends) <= 0.5 * np.linalg.norm(step) + 1e-6, relative_path
+
+
+def test_ats_center_distance_and_modality_offset_are_exposed_without_shifting_affine(tmp_path):
+    """Spec 5.8/7.2/12 (#167): expose ATS metadata while keeping `affine` in the Visu frame."""
+    proc = tmp_path / "32" / "pdata" / "1"
+    position = np.array([[-12.5, -12.5, -2.32635481]])
+    modality_offset = np.array([[0.0, 0.0, -10.07598894]])
+    path = write_2dseq(
+        proc,
+        records={
+            "VisuCoreDim": 3,
+            "VisuCoreSize": np.array([4, 4, 4]),
+            "VisuCoreExtent": np.array([25.0, 25.0, 25.0]),
+            "VisuCoreOrientation": np.eye(3).reshape(1, 9),
+            "VisuCorePosition": position,
+            "VisuCoreAtsCenterDistance": 356.18473476884515,
+            "VisuCoreModalityOffset": modality_offset,
+        },
+        data=np.zeros((4, 4, 4), dtype=np.int16),
+    )
+
+    dataset = Dataset(path, load=LOAD_STAGES["properties"])
+
+    assert dataset.ats_center_distance == pytest.approx(356.18473476884515)
+    assert np.allclose(dataset.modality_offset, [0.0, 0.0, -10.07598894])
+    assert np.allclose(dataset.affine[:3, 3], position[0])
+    assert dataset.metadata["visu_core"]["ats_center_distance"] == pytest.approx(356.18473476884515)
+    assert np.allclose(dataset.metadata["visu_core"]["modality_offset"], modality_offset)
+
+
+def test_ats_center_distance_falls_back_to_acqp_and_returns_none_when_absent(tmp_path):
+    """Spec 5.8 (#167): raw acquisitions read `ACQ_AtsCenterDistance`; absent yields `None`."""
+    exp_with_ats = tmp_path / "1"
+    write_jcampdx(
+        exp_with_ats / "acqp",
+        {
+            "ACQ_word_size": "_32_BIT",
+            "ACQ_sw_version": "<PV-360.3.7>",
+            "BYTORDA": "little",
+            "ACQ_jobs": Verbatim("( 1 )\n(8, 20, 5, 4, 101, 178571.4, 4, 1, <job0>)"),
+            "ACQ_AtsCenterDistance": 356.185,
+        },
+    )
+    write_jcampdx(exp_with_ats / "method", {"Method": "<Bruker:UTE3D>", "PVM_EncNReceivers": 1})
+    write_binary(exp_with_ats / "rawdata.job0", np.zeros(8 * 4, dtype="<i4"), np.dtype("<i4"))
+
+    raw = Dataset(exp_with_ats / "rawdata.job0", load=LOAD_STAGES["parameters"])
+    assert raw.ats_center_distance == pytest.approx(356.185)
+    assert raw.modality_offset is None
+
+    plain = Dataset(write_2dseq(tmp_path / "2" / "pdata" / "1"), load=LOAD_STAGES["properties"])
+    assert plain.ats_center_distance is None
+    assert plain.modality_offset is None

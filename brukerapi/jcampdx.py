@@ -255,7 +255,7 @@ class GenericParameter(Parameter):
 
     @property
     def value(self):
-        val_str = self._normalize_line_breaks(self.val_str)
+        val_str = self._normalize_line_breaks(self.val_str, separate_lines=isinstance(self.size, range))
 
         val_str = self._unwrap_list(val_str)
 
@@ -270,15 +270,29 @@ class GenericParameter(Parameter):
 
         if isinstance(value, np.ndarray) and self.size:
             if "str" not in value.dtype.name:
-                try:
-                    return np.reshape(value, self.size, order="C")
-                except ValueError as error:
-                    # spec 2.3: the element count has to match the product of the
-                    # declared dimensions, and a mismatch is a diagnosable
-                    # condition, not an internal error
-                    raise InvalidJcampdxFile(f"{self.key}: {value.size} values do not fill the declared size {self.size}") from error
+                shape = self._declared_shape()
+                if isinstance(shape, tuple):
+                    try:
+                        return np.reshape(value, shape, order="C")
+                    except ValueError as error:
+                        # spec 2.3: the element count has to match the product of the
+                        # declared dimensions, and a mismatch is a diagnosable
+                        # condition, not an internal error
+                        raise InvalidJcampdxFile(f"{self.key}: {value.size} values do not fill the declared size {self.size}") from error
+                return value
             return np.reshape(value, self._text_shape(value.size), order="C")
         return value
+
+    def _declared_shape(self):
+        """Return the NumPy shape tuple implied by ``self.size``.
+
+        Spec 2.1: TopSpin JCAMP-DX 5.0 files write 1-D array bounds as inclusive
+        ranges such as ``(0..31)`` for 32 elements, whereas ``self.size`` keeps
+        ``range(0, 31)`` so serialization round-trips ``(0..31)`` verbatim.
+        """
+        if isinstance(self.size, range):
+            return (self.size.stop - self.size.start + 1,)
+        return self.size
 
     def _text_shape(self, count):
         """The shape `count` parsed text values take under the declared size.
@@ -294,7 +308,10 @@ class GenericParameter(Parameter):
         unindexable: spec 3.3 asks for ``ACQ_ReceiverSelectPerChan[chanNum-1]``
         and there were no rows to index.
         """
-        size = tuple(int(length) for length in self.size)
+        declared = self._declared_shape()
+        if not isinstance(declared, tuple):
+            return (count,)
+        size = tuple(int(length) for length in declared)
         if count == int(np.prod(size)):
             return size
         if len(size) > 1 and count == int(np.prod(size[:-1])):
@@ -509,7 +526,7 @@ class GenericParameter(Parameter):
         return val_strs[0]
 
     @staticmethod
-    def _normalize_line_breaks(value):
+    def _normalize_line_breaks(value, *, separate_lines=False):
         # A value block ends where the next ## record begins, and it begins after
         # the `##$name=` or after a `(` or `, ` delimiter, so blanks at either end
         # are layout, not content -- unlike blanks inside it, which the wrap does
@@ -520,7 +537,37 @@ class GenericParameter(Parameter):
         # deleting the newline and nothing else -- substituting a space invents
         # one that was never on disk. The wrapped line already carries the space
         # before its newline, so joining preserves the blanks inside the value.
-        return re.sub(r"\r?\n", "", value).strip()
+        # TopSpin JCAMP-DX 5.0 range-sized arrays `(a..b)` wrap between tokens by
+        # replacing the separating space with a newline (`255\n255`), so outside
+        # `<...>` strings each line break acts as whitespace.
+        if not separate_lines:
+            return re.sub(r"\r?\n", "", value).strip()
+
+        parts = []
+        angle_depth = 0
+        index = 0
+        length = len(value)
+        while index < length:
+            ch = value[index]
+            if ch == "<":
+                angle_depth += 1
+                parts.append(ch)
+                index += 1
+            elif ch == ">" and angle_depth:
+                angle_depth -= 1
+                parts.append(ch)
+                index += 1
+            elif ch in ("\r", "\n"):
+                if ch == "\r" and index + 1 < length and value[index + 1] == "\n":
+                    index += 2
+                else:
+                    index += 1
+                if not angle_depth:
+                    parts.append(" ")
+            else:
+                parts.append(ch)
+                index += 1
+        return "".join(parts).strip()
 
     @classmethod
     def serialize_value(cls, value, version):
@@ -595,6 +642,23 @@ class GenericParameter(Parameter):
         search_from = 0
 
         while match := marker.search(val_str, search_from):
+            # Spec 2.2/2.3: text inside <...> is literal string content, never
+            # a run-length encoding marker.
+            prefix_depth = 0
+            pos = 0
+            while pos < match.start():
+                if val_str[pos] == "\\" and pos + 1 < match.start() and val_str[pos + 1] in "<>":
+                    pos += 2
+                    continue
+                if val_str[pos] == "<":
+                    prefix_depth += 1
+                elif val_str[pos] == ">" and prefix_depth:
+                    prefix_depth -= 1
+                pos += 1
+            if prefix_depth:
+                search_from = match.end()
+                continue
+
             angle_depth = 0
             parenthesis_depth = 1
             index = match.end()
@@ -647,7 +711,7 @@ class DataParameter(Parameter):
     def value(self):
         val_list = [value for value in re.split(r",\s*|\s+", self.val_str.strip()) if value]
         data = [GenericParameter.parse_value(value) for value in val_list]
-        return np.reshape(data, (2, -1))
+        return np.reshape(data, (-1, 2))
 
     @value.setter
     def value(self, value):
@@ -956,7 +1020,16 @@ class JCAMPDX:
         if match is None:
             raise ParameterNotFound(key, path)
 
-        line = match.group().rstrip("\r\n")
+        cleaned_lines = []
+        angle_depth = 0
+        for raw_line in match.group().splitlines(keepends=True):
+            if raw_line.lstrip().startswith("$$") and not angle_depth:
+                continue
+            angle_depth += raw_line.count("<") - raw_line.count(">")
+            angle_depth = max(angle_depth, 0)
+            cleaned_lines.append(raw_line)
+
+        line = "".join(cleaned_lines).rstrip("\r\n")
         key, parameter = JCAMPDX.handle_jcampdx_line(line, None)
 
         return key, parameter
@@ -1002,11 +1075,12 @@ class JCAMPDX:
                 (trailing_comments if seen_end else pending_comments).append(line.rstrip("\r\n"))
                 continue
             if line.startswith("##"):
-                if line.startswith("##END="):
+                if line.startswith("##END=") or line.rstrip("\r\n").rstrip() == "##END":
                     seen_end = True
                     end_comments = pending_comments
-                else:
-                    comments_by_parameter.append(pending_comments)
+                    pending_comments = []
+                    continue
+                comments_by_parameter.append(pending_comments)
                 pending_comments = []
             # spec 2.2: the text inside <...> is free-form and may start a line
             # with `$$`, which is then data rather than a comment
@@ -1015,12 +1089,9 @@ class JCAMPDX:
             content_without_comments.append(line)
         content = "".join(content_without_comments)
 
-        # split into individual entries; spec 2.1 warns that a file may not end
-        # at ##END=, and dropping the last chunk unconditionally then loses a
-        # real parameter without a word
+        # split into individual entries; ##END / ##END= markers were already
+        # filtered above so parameters after ##END= stay aligned with comments
         content = _PARAMETER_RE.split(content)[1:]
-        if content and content[-1].startswith("END="):
-            content = content[:-1]
 
         # strip trailing EOL
         content = [_TRAILING_EOL_RE.sub("", x) for x in content]

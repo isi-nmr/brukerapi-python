@@ -33,6 +33,13 @@
         "comment": "spec 13.1: storageDataType is STORE_32bit_signed (default) or STORE_64bit_float"
     },
     {
+        "cmd": "np.dtype('i4').newbyteorder('<' if #BYTORDA=='little' else '>')",
+        "conditions": [
+          "@rawdata_job_settings is not None and @rawdata_job_settings[1]=='STORE_32bit_signed'"
+        ],
+        "comment": "spec 13.1: resolve STORE_32bit_signed directly from ACQ_ScanPipeJobSettings without requiring ACQ_sw_version or ACQ_word_size"
+    },
+    {
         "cmd": "np.dtype('int32').newbyteorder('<')",
         "conditions": [
           "#GO_raw_data_format=='GO_32BIT_SGN_INT'",

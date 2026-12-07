@@ -111,7 +111,7 @@ Features
 * **Random access** for **fid** and **2dseq** data sets
 * **Split** operation implemented over **2dseq** data sets
 * **Filter** operation implemented over Bruker **folders** (allowing you to work with a subset of your study only)
-* ParaVision 5.1, 6.0.1, 7.0.0, and 360 metadata and binary-layout support
+* ParaVision 5.1, 6.0.1, 7.0.0, and 360 metadata and binary-layout support (plus **experimental** legacy ParaVision 2.x–3.x support via ``reco``/``d3proc``/``imnd``)
 * Metadata-based fallback inference for custom Cartesian, EPI, radial/UTE, spiral, ZTE, CSI, and spectroscopy sequences
 
 Examples
@@ -174,8 +174,12 @@ scheme inference in this project.
 Compatibility
 =============
 
-Tested releases are ParaVision 5.1, 6.0.1, 7.0.0, and PV360 3.x. Supported
-primary binaries are ``fid``, ``fid_proc.64``, ``fid_refscan.64``, ``2dseq``,
+Tested releases are ParaVision 5.1, 6.0.1, 7.0.0, and PV360 3.x. Legacy
+ParaVision 2.x–3.x datasets that lack ``visu_pars`` (using ``reco`` and/or
+``d3proc``) or use ``imnd`` in place of ``method`` are supported on an
+**experimental** basis.
+
+Supported primary binaries are ``fid``, ``fid_proc.64``, ``fid_refscan.64``, ``2dseq``,
 ``traj``, ``trajDC``, ``b0``, ``rawdata.jobN``, and named jobs declared by
 ``ACQ_jobs`` (for example, ``rawdata.Navigator`` or ``rawdata.echoNavigator``).
 Known ``fid.spiral``, ``fid.navFid``, and ``fid.orig`` files are exposed as

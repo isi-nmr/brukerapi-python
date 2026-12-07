@@ -4,6 +4,15 @@
         "cmd": "(#VisuCreatorVersion).split(';')[0]",
         "conditions": [],
         "comment": "spec 7.1: VisuCreator/VisuCreatorVersion are semicolon-separated lists; the first creator is the one that wrote the dataset"
+      },
+      {
+        "cmd": "(#ACQ_sw_version).replace('PV-','').replace('PV ','').strip()",
+        "conditions": [],
+        "comment": "experimental legacy PV2.x-3.x fallback when visu_pars is absent"
+      },
+      {
+        "cmd": "''",
+        "conditions": []
       }
   ],
   "numpy_dtype": [
@@ -64,8 +73,19 @@
         ]
     },
     {
+        "cmd": "np.dtype('uint8')",
+        "conditions": [
+          ["#VisuCoreWordType",["_8BIT_UNSGN_INT"]]
+        ],
+        "comment": "spec 7.2/7.3: byte order is irrelevant for 1-byte pixels, so _8BIT_UNSGN_INT works when VisuCoreByteOrder is omitted"
+    },
+    {
         "cmd": "np.dtype({'_32BIT_SGN_INT':'int32','_16BIT_SGN_INT':'int16','_32BIT_FLOAT':'float32','_8BIT_UNSGN_INT':'uint8'}[#RECO_wordtype]).newbyteorder('<' if #RECO_byte_order=='littleEndian' else '>')",
         "conditions": ["#RECO_wordtype in ['_32BIT_SGN_INT','_16BIT_SGN_INT','_32BIT_FLOAT','_8BIT_UNSGN_INT']", "#RECO_byte_order in ['littleEndian','bigEndian']"]
+    },
+    {
+        "cmd": "np.dtype('uint8')",
+        "conditions": ["#RECO_wordtype=='_8BIT_UNSGN_INT'"]
     },
     {
         "cmd": "np.dtype(DATTYPE_WORD_TYPES[str(#DATTYPE)]).newbyteorder('>' if int(np.atleast_1d(#PR_STA)[15]) else '<')",
@@ -76,9 +96,71 @@
         "conditions": ["str(#DATTYPE) in DATTYPE_WORD_TYPES"]
     }
   ],
+  "shape_block": [
+      {
+        "cmd": "#VisuCoreSize.tuple",
+        "conditions": []
+      },
+      {
+        "cmd": "transposed_size(#RECO_size.tuple, #RECO_transposition)",
+        "conditions": [],
+        "comment": "spec 6.9: RECO_size is non-transposed (2D or 3D); apply RECO_transposition before falling back to 2D-only IM_SIX/IM_SIY"
+      },
+      {
+        "cmd": "#RECO_size.tuple",
+        "conditions": []
+      },
+      {
+        "cmd": "(int(#IM_SIX), int(#IM_SIY))",
+        "conditions": [],
+        "comment": "spec 8: IM_SIX/IM_SIY are the in-plane matrix written after transposition; IM_SIZ is the number of frames, which shape_frames already counts"
+      }
+  ],
   "shape_frames": [
       {
         "cmd": "#VisuCoreFrameCount.tuple",
+        "conditions": []
+      },
+      {
+        "cmd": "(int(#IM_SIZ) * int(#IM_SIT) // @shape_block[2],)",
+        "conditions": [
+          "len(@shape_block)==3",
+          "int(#IM_SIZ) * int(#IM_SIT) >= @shape_block[2]",
+          "(int(#IM_SIZ) * int(#IM_SIT)) % @shape_block[2] == 0"
+        ],
+        "comment": "spec 8: for legacy 3D volumes, d3proc stores the third spatial extent in IM_SIZ and repetitions in IM_SIT"
+      },
+      {
+        "cmd": "(int(#IM_SIZ) * int(#IM_SIT),)",
+        "conditions": [
+          "len(@shape_block)==2"
+        ]
+      },
+      {
+        "cmd": "(int(#IM_SIZ),)",
+        "conditions": [
+          "len(@shape_block)==2"
+        ]
+      },
+      {
+        "cmd": "(2 * int(#NI) * int(#NR),)",
+        "conditions": [
+          "'COMPLEX_IMAGE' in str(#RECO_image_type)"
+        ]
+      },
+      {
+        "cmd": "(int(#NI) * int(#NR),)",
+        "conditions": []
+      },
+      {
+        "cmd": "(int(file_size(self.path) // (@numpy_dtype.itemsize * int(np.prod(@shape_block)))),)",
+        "conditions": [
+          "file_size(self.path) > 0",
+          "file_size(self.path) % (@numpy_dtype.itemsize * int(np.prod(@shape_block))) == 0"
+        ]
+      },
+      {
+        "cmd": "(1,)",
         "conditions": []
       }
   ],
@@ -114,27 +196,7 @@
         "conditions": []
       },
       {
-        "cmd": "(1,)",
-        "conditions": []
-      }
-  ],
-  "shape_block": [
-      {
-        "cmd": "#VisuCoreSize.tuple",
-        "conditions": []
-      },
-      {
-        "cmd": "(int(#IM_SIX), int(#IM_SIY))",
-        "conditions": [],
-        "comment": "spec 8: IM_SIX/IM_SIY are the in-plane matrix written after transposition; IM_SIZ is the number of frames, which shape_frames already counts"
-      },
-      {
-        "cmd": "transposed_size(#RECO_size.tuple, #RECO_transposition)",
-        "conditions": [],
-        "comment": "spec 6.9: RECO_size still refers to the non-transposed ordering, so the stored frame shape is RECO_size with the recorded exchange applied"
-      },
-      {
-        "cmd": "#RECO_size.tuple",
+        "cmd": "@shape_frames",
         "conditions": []
       }
   ],
@@ -203,6 +265,11 @@
     {
       "cmd": "#VisuCoreDimDesc.list + ['frame']",
       "conditions": ["@is_single_slice==False"]
+    },
+    {
+      "cmd": "['spatial'] * len(@shape_block) + ['frame'] * len(@shape_fg)",
+      "conditions": [],
+      "comment": "experimental legacy PV2.x-3.x fallback when VisuCoreDimDesc is absent"
     }
   ]
 }

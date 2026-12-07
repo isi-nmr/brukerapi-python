@@ -5,7 +5,7 @@
       "conditions": [
         "#BYTORDA=='little'"
       ],
-      "comment": "spec 5.3: honor BYTORDA rather than host byte order"
+      "comment": "spec 5.3: honor BYTORDA rather than assuming host byte order"
     },
     {
       "cmd": "np.dtype('f8').newbyteorder('>')",
