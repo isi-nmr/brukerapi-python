@@ -11,7 +11,7 @@
   ],
   "id": [
     {
-      "cmd": "f'{@type.upper()}_{@exp_id}'",
+      "cmd": "@topspin_dataset_id",
       "conditions": []
     }
   ],

@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from brukerapi.dataset import Dataset
-from brukerapi.exceptions import UnsupportedDatasetType
+from brukerapi.exceptions import InvalidDataset, UnsupportedDatasetType
 from brukerapi.folders import Folder
 from test.synthetic import write_binary, write_jcampdx
 
@@ -28,6 +28,9 @@ def _make_padded_ser(td, outer_shape, dtype):
         (1, 1, np.dtype(">f4")),
         (2, 0, np.dtype("<f8")),
         (2, 1, np.dtype(">f8")),
+        ("Int", 0, np.dtype("<i4")),
+        ("Float", 1, np.dtype(">f4")),
+        ("Double", 0, np.dtype("<f8")),
     ],
 )
 def test_ser_honors_dtypa_bytorda_and_1024_byte_padding(tmp_path, dtypa, bytorda, expected_dtype):
@@ -54,6 +57,40 @@ def test_ser_honors_dtypa_bytorda_and_1024_byte_padding(tmp_path, dtypa, bytorda
     expected = values[0::2, :] + 1j * values[1::2, :]
     assert np.array_equal(dataset.data, expected)
     assert np.array_equal(dataset._schema.serialize(dataset.data, dataset._schema.layouts), stored)
+
+
+@pytest.mark.parametrize("dtypa", [99, "Unknown"])
+def test_ser_rejects_an_explicit_unknown_dtypa(tmp_path, dtypa):
+    write_jcampdx(tmp_path / "acqus", {"TD": 16, "DTYPA": dtypa, "BYTORDA": 0, "AQ_mod": 3})
+    write_jcampdx(tmp_path / "acqu2s", {"TD": 2})
+    dtype = np.dtype("<i4")
+    stored, _ = _make_padded_ser(16, (2,), dtype)
+    write_binary(tmp_path / "ser", stored, dtype)
+
+    with pytest.raises(InvalidDataset, match="DTYPA"):
+        Dataset(tmp_path / "ser")
+
+
+@pytest.mark.parametrize(
+    ("filename", "export_path", "id_suffix"),
+    [("ser", "2", "2"), ("fid", "2", "2"), ("fid", "2/voxel/1", "2_voxel_1")],
+)
+def test_folder_report_keeps_pv2tsdata_exports_from_different_scans(tmp_path, filename, export_path, id_suffix):
+    dtype = np.dtype("<f8")
+    outer_shape = (2,) if filename == "ser" else ()
+    stored, _ = _make_padded_ser(16, outer_shape, dtype)
+    for scan in (10, 11):
+        proc = tmp_path / str(scan) / "pv2tsdata" / export_path
+        write_jcampdx(proc / "acqus", {"TD": 16, "DTYPA": 2, "BYTORDA": 0, "AQ_mod": 3, "SW_h": scan * 100.0})
+        if filename == "ser":
+            write_jcampdx(proc / "acqu2s", {"TD": 2})
+        write_binary(proc / filename, stored, dtype)
+
+    reports = Folder(tmp_path).to_dict(props=["sw_hz"])
+    assert reports == {
+        f"{filename.upper()}_10_{id_suffix}": {"sw_hz": 1000.0},
+        f"{filename.upper()}_11_{id_suffix}": {"sw_hz": 1100.0},
+    }
 
 
 def test_pv2tsdata_3d_double_ser_and_directory_discovery(tmp_path):

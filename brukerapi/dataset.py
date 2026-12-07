@@ -951,6 +951,30 @@ class Dataset:
         return int(self._parameter_value("PVM_EncNReceivers", 1))
 
     @property
+    def topspin_numpy_dtype(self):
+        """Decode the TopSpin word type and byte order from the acquisition parameters."""
+        dtypa = self._parameter_value("DTYPA", 0)
+        word_type = {"0": "i4", "int": "i4", "1": "f4", "float": "f4", "2": "f8", "double": "f8"}.get(str(dtypa).strip().casefold())
+        if word_type is None:
+            raise InvalidDataset(f"Unsupported TopSpin DTYPA {dtypa!r} in {self.path}")
+        byte_order = ">" if str(self._parameter_value("BYTORDA", 0)) in {"1", "big"} else "<"
+        return np.dtype(word_type).newbyteorder(byte_order)
+
+    @property
+    def topspin_dataset_id(self):
+        """Include the experiment, processing number, and optional voxel in a PV360 export ID."""
+        directory = self.path.parent
+        parent = directory.parent
+        if parent.name == "pv2tsdata":
+            parts = (parent.parent.name, directory.name)
+        elif parent.name == "voxel" and parent.parent.parent.name == "pv2tsdata":
+            proc_dir = parent.parent
+            parts = (proc_dir.parent.parent.name, proc_dir.name, parent.name, directory.name)
+        else:
+            parts = (directory.name,)
+        return "_".join((self.type.upper(), *parts))
+
+    @property
     def topspin_block_words(self):
         """Per-FID stored word count in a TopSpin ``ser`` or 1D ``fid`` (spec 3.2).
 
