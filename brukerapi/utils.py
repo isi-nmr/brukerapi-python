@@ -3,6 +3,8 @@ import re
 
 import numpy as np
 
+_UTC = datetime.timezone.utc  # noqa: UP017 - datetime.UTC requires Python 3.11
+
 _PV_MONTHS = {
     "jan": 1,
     "feb": 2,
@@ -28,7 +30,14 @@ def parse_pvtime(value):
     - Legacy string: ``HH:MM:SS DD Mon YYYY`` (locale-independent English month names)
     - ISO-8601 ``pvtime_t`` string: ``YYYY-MM-DDTHH:MM:SS,zzz±HHMM`` (fractional seconds / tz optional)
     - ``pvtime_t`` struct: ``(seconds, milliseconds, tzMinutes)``
+    - Legacy integer: Unix seconds in UTC (PV5.1 ``ACQ_abs_time``)
     """
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+        try:
+            return datetime.datetime.fromtimestamp(int(value), tz=_UTC)
+        except (OverflowError, OSError) as exc:
+            raise ValueError(f"ParaVision epoch timestamp is out of range: {value!r}") from exc
+
     if isinstance(value, (list, tuple, np.ndarray)):
         items = list(np.atleast_1d(value).reshape(-1))
         if len(items) == 1 and isinstance(items[0], str):
@@ -51,7 +60,7 @@ def parse_pvtime(value):
             if tz_str is None:
                 tz = None
             elif tz_str == "Z":
-                tz = datetime.UTC
+                tz = _UTC
             else:
                 compact = tz_str.replace(":", "")
                 sign = -1 if compact[0] == "-" else 1

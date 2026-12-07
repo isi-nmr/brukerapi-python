@@ -334,6 +334,41 @@ def test_parse_pvtime_handles_legacy_iso_and_struct_forms_and_rawdata_date(tmp_p
     assert raw.date == expected_aware
 
 
+def test_2dseq_date_preserves_utc_z_timestamp(tmp_path):
+    import datetime
+
+    path = write_2dseq(
+        tmp_path / "1" / "pdata" / "1",
+        extra={"VisuStudyDate": ["<2018-03-06T13:09:24,219Z>"]},
+    )
+
+    dataset = Dataset(path, load=LOAD_STAGES["properties"])
+    assert dataset.get("date") == datetime.datetime.fromisoformat("2018-03-06T13:09:24.219+00:00")
+
+
+def test_fid_date_falls_back_to_pv51_epoch_seconds(tmp_path):
+    import datetime
+
+    path = write_fid(
+        tmp_path / "1",
+        acqp={
+            "ACQ_sw_version": ["<PV 5.1>"],
+            "ACQ_abs_time": 1520341764,
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": Verbatim("( 1 )\nSpectroscopic"),
+            "ACQ_size": np.array([8]),
+            "NI": 1,
+            "NR": 1,
+        },
+        method={"PVM_EncNReceivers": 1},
+    )
+
+    dataset = Dataset(path, load=LOAD_STAGES["properties"])
+    assert dataset.get("date") == datetime.datetime.fromisoformat("2018-03-06T13:09:24+00:00")
+
+
 def test_pv360_bandwidth_and_group_delay_ignore_sentinels(tmp_path):
     """Spec 5.3 / 13.1: PV360 writes SW_h=0 and GRPDLY=-1 sentinels in acqp;
     bandwidth comes from ACQ_jobs[j].swh / PVM_SpecSWH / PVM_EffSWh and
