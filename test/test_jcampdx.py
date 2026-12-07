@@ -727,3 +727,94 @@ def test_a_text_array_takes_its_declared_shape():
 
     flat = GenericParameter("##$ACQ_ReceiverSelect", "( 4 )", "Yes Yes No No", "4.24")
     assert flat.value.shape == (4,)
+
+
+def test_topspin_inclusive_range_size_reshapes_to_inclusive_length(tmp_path):
+    """Spec 2.1: TopSpin JCAMP-DX 5.0 writes `(0..31)` for a 32-element 1-D array."""
+    path = tmp_path / "acqus"
+    values_32 = " ".join(str(i) for i in range(32))
+    path.write_text(
+        "##TITLE= Parameter file, TopSpin 4.0\n"
+        "##JCAMP-DX= 5.00 Bruker JCAMP library\n"
+        "##DATA TYPE= Parameter Values\n"
+        f"##$CSW1= (0..31)\n{values_32}\n"
+        "##$WRAPPED= (0..7)\n1 2 3 4\n5 6 7 8\n"
+        "##$SHIFTED= (2..7)\n10 20 30 40 50 60\n"
+        "##$NAMES= (0..3)\n<a> <b> <c> <d>\n"
+        "##$BADCOUNT= (0..3)\n1 2 3\n"
+        "##END=\n"
+    )
+    jcamp = JCAMPDX(path)
+
+    assert jcamp["CSW1"].size == range(0, 31)
+    assert np.array_equal(jcamp["CSW1"].value, np.arange(32))
+    assert np.array_equal(jcamp["WRAPPED"].value, np.array([1, 2, 3, 4, 5, 6, 7, 8]))
+    assert jcamp["SHIFTED"].size == range(2, 7)
+    assert np.array_equal(jcamp["SHIFTED"].value, np.array([10, 20, 30, 40, 50, 60]))
+    assert list(jcamp["NAMES"].value) == ["a", "b", "c", "d"]
+
+    with pytest.raises(InvalidJcampdxFile, match="do not fill the declared size"):
+        _ = jcamp["BADCOUNT"].value
+
+
+def test_data_parameter_reshapes_many_xy_pairs_as_rows_and_round_trips(tmp_path):
+    """Spec 2.1: `(XY..XY)` stores interleaved `(x_i, y_i)` pairs, one pair per row."""
+    path = tmp_path / "spnam0"
+    path.write_text("##TITLE= Shape Data\n##JCAMP-DX= 5.00\n##DATA TYPE= Shape Data\n##XYPOINTS= (XY..XY)\n10.0, 0.0\n20.0, 90.0\n30.0, 180.0\n40.0, 270.0\n##END=\n")
+    jcamp = JCAMPDX(path)
+    expected = np.array([[10.0, 0.0], [20.0, 90.0], [30.0, 180.0], [40.0, 270.0]])
+
+    parsed = jcamp["XYPOINTS"].value
+    assert parsed.shape == (4, 2)
+    assert np.array_equal(parsed, expected)
+
+    jcamp["XYPOINTS"].value = expected
+    output = tmp_path / "spnam0.out"
+    jcamp.write(output)
+    assert np.array_equal(JCAMPDX(output)["XYPOINTS"].value, expected)
+
+
+def test_jcampdx_handles_bare_end_and_records_after_end(tmp_path):
+    """Spec 2.1: handle bare `##END` (without `=`) and records appearing after `##END=`."""
+    bare_end = tmp_path / "spnam2"
+    bare_end.write_text("##TITLE= Shape\n##JCAMP-DX= 5.00\n##DATA TYPE= Shape Data\n##XYPOINTS= (XY..XY)\n1.0, 0.0\n2.0, 90.0\n##END\n")
+    jcamp_bare = JCAMPDX(bare_end)
+    assert np.array_equal(jcamp_bare["XYPOINTS"].value, np.array([[1.0, 0.0], [2.0, 90.0]]))
+
+    post_end = tmp_path / "method"
+    post_end.write_text("##TITLE= Parameter List\n##JCAMPDX= 4.24\n##DATATYPE= Parameter Values\n##$FIRST=1\n$$ before end\n##END=\n##$AFTER_END=2\n")
+    jcamp_post = JCAMPDX(post_end)
+    assert jcamp_post["FIRST"].value == 1
+    assert jcamp_post["AFTER_END"].value == 2
+
+
+def test_load_parameter_strips_comment_lines_and_keeps_string_dollars(tmp_path):
+    """Spec 2.1/2.2: `$$` comment lines belong to no parameter, while `$$` inside `<...>` is data."""
+    path = tmp_path / "acqp"
+    path.write_text(
+        "##TITLE=Parameter List\n"
+        "##JCAMPDX=4.24\n"
+        "##DATATYPE=Parameter Values\n"
+        "##$ACQ_user_filter=No\n"
+        "$$ @vis= ACQ_user_filter ACQP\n"
+        "##$NOTE=( 64 )\n"
+        "<line1\n"
+        "$$ still string>\n"
+        "$$ trailing comment\n"
+        "##END=\n"
+    )
+
+    _, user_filter = JCAMPDX.load_parameter(path, "ACQ_user_filter")
+    assert user_filter.value == "No"
+
+    _, note = JCAMPDX.load_parameter(path, "NOTE")
+    assert note.value == "line1$$ still string"
+
+
+def test_run_length_expansion_does_not_expand_inside_angle_bracket_strings():
+    """Spec 2.2/2.3: `@N*(v)` inside `<...>` is literal string text, not RLE."""
+    parameter = GenericParameter("##$VALUES", "", "<note @3*(x)> @2*(1)", "5.0")
+    assert list(parameter.value) == ["note @3*(x)", "1", "1"]
+
+    nested_string = GenericParameter("##$VALUES", "", "@2*(<a @2*(b)>)", "5.0")
+    assert list(nested_string.value) == ["a @2*(b)", "a @2*(b)"]

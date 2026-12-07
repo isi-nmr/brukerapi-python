@@ -201,6 +201,7 @@ SUPPORTED_REPORT_FORMATS = frozenset({"json", "yml"})
 # equipment group, not to 7.9 acquisition.
 METADATA_GROUPS = {
     "visu_instance": (("VisuInstance",), ("VisuVersion", "VisuUid", "VisuCreator", "VisuCreatorVersion", "VisuCreationDate")),
+    "visu_core": ((), ("VisuCoreAtsCenterDistance", "VisuCoreModalityOffset")),
     "visu_subject": (("VisuSubject",), ()),
     "visu_study": (("VisuStudy",), ()),
     "visu_series": (("VisuSeries",), ("VisuExperimentNumber", "VisuProcessingNumber")),
@@ -230,7 +231,7 @@ SUPPORTED_SUBTYPES = {
     "fid_refscan": {"64"},
     "2dseq": {""},
     "traj": {""},
-    "rawdata": {"Navigator"},
+    "rawdata": {"Navigator", "DriftCompensation"},
 }
 FID_COMPANION_SUBTYPES = {"navFid", "orig", "spiral"}
 
@@ -264,6 +265,11 @@ class Dataset:
         - :py:class:`numpy.ndarray`
 
     Array containing the data read from any of the supported binary files.
+
+    **Experimental legacy ParaVision 2.x-3.x support:** ``2dseq`` reconstructions
+    that ship ``reco`` and/or ``d3proc`` without ``visu_pars``, and experiments
+    that ship ``imnd`` in place of ``method``, are supported on an experimental
+    basis (spec §4.2, §6, §8).
 
     **Example:**
 
@@ -452,12 +458,31 @@ class Dataset:
         if self._state.get("load") >= LOAD_STAGES["parameters"]:
             for i in DEFAULT_STATES[self.type]["parameter_files"]:
                 param_path = traverse(self.path.parent, RELATIVE_PATHS[self.type][i])
-                if i not in set(listdir(param_path.parent)):
+                available = set(listdir(param_path.parent))
+                if i == "visu_pars" and self.type == "2dseq" and i not in available:
+                    # Experimental legacy PV2.x-3.x fallback (spec 6/8): accept reco or d3proc when visu_pars is absent.
+                    if not ({"reco", "d3proc"} & available):
+                        raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
+                    continue
+                if i == "method" and i not in available:
+                    # Experimental legacy PV2.x-3.x fallback (spec 4.2): accept imnd when method is absent.
+                    imnd_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"])
+                    if "imnd" in set(listdir(imnd_path.parent)):
+                        continue
+                if i not in available:
                     raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
 
             if self.type == "2dseq":
                 visu_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"])
-                empty_components = [path for path in (self.path, visu_path) if path.is_file() and file_size(path) == 0]
+                if visu_path.exists():
+                    metadata_paths = [visu_path]
+                else:
+                    metadata_paths = [
+                        traverse(self.path.parent, RELATIVE_PATHS[self.type][name])
+                        for name in ("reco", "d3proc")
+                        if traverse(self.path.parent, RELATIVE_PATHS[self.type][name]).exists()
+                    ]
+                empty_components = [path for path in (self.path, *metadata_paths) if path.is_file() and file_size(path) == 0]
                 if empty_components:
                     components = ", ".join(f"{path.name} ({path})" for path in empty_components)
                     raise InvalidDataset(f"Invalid dataset, empty or incomplete reconstruction: empty {components}")
@@ -559,8 +584,25 @@ class Dataset:
         # stored as an inert state key, so every caller that asked for the
         # subject silently got a dataset without it -- and an `id` degenerate
         # enough that reporting two studies into one directory overwrote.
-        required = DEFAULT_STATES[self.type]["parameter_files"]
-        parameter_files = self._state["parameter_files"] + self._state.get("optional_parameter_files", []) + self._state.get("add_parameters", [])
+        required = list(DEFAULT_STATES[self.type]["parameter_files"])
+        optional = list(self._state.get("optional_parameter_files", []))
+        legacy_2dseq = self.type == "2dseq" and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"]).exists()
+        if legacy_2dseq:
+            # Experimental legacy PV2.x-3.x reconstruction without visu_pars:
+            # rely on reco/d3proc and pull experiment-level acqp/method/imnd optionally.
+            required = [name for name in required if name != "visu_pars"]
+            for extra in ("acqp", "method", "imnd"):
+                if extra not in optional:
+                    optional.append(extra)
+        legacy_imnd = (
+            "method" in required
+            and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["method"]).exists()
+            and traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"]).exists()
+        )
+        if legacy_imnd:
+            required = ["imnd" if name == "method" else name for name in required]
+        state_parameter_files = ["imnd" if (legacy_imnd and name == "method") else name for name in self._state["parameter_files"] if not (legacy_2dseq and name == "visu_pars")]
+        parameter_files = state_parameter_files + optional + self._state.get("add_parameters", [])
         for file in parameter_files:
             try:
                 self.add_parameter_file(file)
@@ -570,6 +612,9 @@ class Dataset:
                 if file in required:
                     raise
                 self._skip_optional_parameter_file(file, error)
+        if legacy_2dseq and not (set(self._parameters or {}) & {"reco", "d3proc"}):
+            visu_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"])
+            raise IncompleteDataset(f"missing required parameter file: visu_pars ({visu_path})")
 
         # The vendor's first reconstruction is the conventional default. A
         # fid can have several reconstructions, however, so callers can select
@@ -856,11 +901,69 @@ class Dataset:
     def _count_selected(values):
         return sum(str(value).casefold() in {"yes", "on", "1"} for value in values)
 
+    def _fid_proc_layout(self):
+        """Return ``(shape, dim_type)`` for ``fid_proc.64`` / ``fid_refscan.64`` (spec 3.5)."""
+        spec_matrix = self._parameter_value("PVM_SpecMatrix")
+        if spec_matrix is None:
+            total_complex = int(file_size(self.path) // self.numpy_dtype.itemsize // 2)
+            return (total_complex,), ["k_space_encode_step_0"]
+
+        n_points = int(np.prod(np.atleast_1d(spec_matrix)))
+        if self.type == "fid_refscan":
+            return (n_points,), ["k_space_encode_step_0"]
+
+        # Spec 3.5: fid_proc.64 layout is nPoints x nSlices x nPh1 x nPh2 x nRep
+        # (channel- and average-combined).  Only include spatial axes when
+        # ACQ_dim > 1 because 1-D SVS methods still carry an unused PVM_Matrix
+        # default (e.g. 128).
+        shape = [n_points]
+        dim_type = ["k_space_encode_step_0"]
+
+        n_slices = int(self._parameter_value("NSLICES", 1) or 1)
+        if n_slices > 1:
+            shape.append(n_slices)
+            dim_type.append("slice")
+
+        acq_dim = int(self._parameter_value("ACQ_dim", 1) or 1)
+        if acq_dim > 1:
+            spatial = self._parameter_value("PVM_Matrix")
+            if spatial is None:
+                spatial = self._parameter_value("PVM_EncMatrix")
+            if spatial is not None:
+                spatial_sizes = [int(value) for value in np.atleast_1d(spatial)[: acq_dim - 1] if int(value) > 0]
+                for index, size in enumerate(spatial_sizes, start=1):
+                    shape.append(size)
+                    dim_type.append(f"k_space_encode_step_{index}")
+            elif self.path.exists():
+                total_complex = int(file_size(self.path) // self.numpy_dtype.itemsize // 2)
+                n_rep = int(self._parameter_value("NR", 1) or 1)
+                known = int(np.prod(shape)) * n_rep
+                if total_complex > known and total_complex % known == 0:
+                    shape.append(total_complex // known)
+                    dim_type.append("k_space_encode_step_1")
+
+        n_rep = int(self._parameter_value("NR", 1) or 1)
+        if n_rep > 1:
+            shape.append(n_rep)
+            dim_type.append("repetition")
+
+        return tuple(shape), dim_type
+
+    @property
+    def fid_proc_shape(self):
+        """Final complex array shape for ``fid_proc.64`` / ``fid_refscan.64``."""
+        return self._fid_proc_layout()[0]
+
+    @property
+    def fid_proc_dim_type(self):
+        """Axis labels matching :attr:`fid_proc_shape`."""
+        return self._fid_proc_layout()[1]
+
     def _infer_scheme_id(self):
         # Source of truth for format inference:
         # https://github.com/CoBrALab/pvraw/blob/main/FILE_FORMAT.md
         pulprog = str(self._parameter_value("PULPROG", "")).upper()
-        method = str(self._parameter_value("Method", "")).upper()
+        method = str(self._parameter_value("Method") or self._parameter_value("IMND_method", "")).upper()
         family = f"{pulprog} {method}"
         traversal = str(self._parameter_value("VisuAcqKSpaceTraversal", ""))
         is_epi = str(self._parameter_value("VisuAcqIsEpiSequence", "")).casefold() == "yes"
@@ -1343,6 +1446,14 @@ class Dataset:
     def data(self, value):
         self._data = value
 
+    def _is_disk_reverse_slice_order(self):
+        """Whether ``VisuCoreDiskSliceOrder`` requests reversed slice storage (spec 7.2/7.3)."""
+        value = self._parameter_value("VisuCoreDiskSliceOrder")
+        if value is None:
+            return False
+        values = np.atleast_1d(value).reshape(-1)
+        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+
     def _frame_geometry(self):
         """Per-frame ``(position, orientation)`` in the order the data array is in.
 
@@ -1363,8 +1474,7 @@ class Dataset:
         if orientation.shape[1] != 9 or position.shape[1] != 3:
             raise UnsupportedDatasetType(f"an image affine for {self.path}, whose frames carry no 3x3 orientation and 3-vector position (spec 7.2),")
 
-        disk_order = str(self._parameter_value("VisuCoreDiskSliceOrder", "")).lower()
-        if disk_order == "disk_reverse_slice_order" and int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1:
+        if self._is_disk_reverse_slice_order() and int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1:
             position = position[::-1]
             if orientation.shape[0] == position.shape[0]:
                 orientation = orientation[::-1]
@@ -1386,7 +1496,11 @@ class Dataset:
             # Without geometry there is no evidence for a package boundary.
             # Keep the dataset loadable (and let affine access report the
             # missing geometry) rather than treating it as a malformed split.
-            return [(0, int(self._parameter_value("VisuCoreFrameCount", 1)))]
+            frame_count = self._parameter_value("VisuCoreFrameCount")
+            if frame_count is None:
+                shape_frames = getattr(self, "shape_frames", (1,))
+                frame_count = shape_frames[0] if shape_frames else 1
+            return [(0, int(frame_count))]
 
         position, orientation = self._frame_geometry()
         count = position.shape[0]
@@ -1488,6 +1602,43 @@ class Dataset:
         :raise: :UnsupportedDatasetType: if the frames carry no geometry
         """
         return [float(np.linalg.norm(self.affine_of_package(package)[:3, 2])) for package in range(len(self.slice_packages_index()))]
+
+    @property
+    def ats_center_distance(self):
+        """Distance (mm) from the ATS reference origin to the selected study position.
+
+        Spec 5.8 / 7.2 / 12: reads ``VisuCoreAtsCenterDistance`` and falls back
+        to ``ACQ_AtsCenterDistance`` on raw acquisitions. Returns ``None`` when
+        neither parameter is present. ParaVision already writes
+        ``VisuCorePosition``, ``ACQ_slice_offset``, vendor DICOM
+        ``ImagePositionPatient``, and vendor NIfTI exports in the ATS study
+        frame, so :attr:`affine` is not shifted by this distance.
+        """
+        value = self._parameter_value("VisuCoreAtsCenterDistance")
+        if value is None:
+            value = self._parameter_value("ACQ_AtsCenterDistance")
+        if value is None:
+            return None
+        array = np.atleast_1d(np.asarray(value, dtype=float))
+        return float(array[0]) if array.size else None
+
+    @property
+    def modality_offset(self):
+        """Offset vector (mm) mapping the Visu patient frame to the modality isocentre.
+
+        Spec 7.2 / 12: reads ``VisuCoreModalityOffset`` (shape ``(3,)`` for a
+        single vector, or ``(N, 3)`` if frame-dependent) and returns ``None``
+        when absent. On PV360 ATS scans with a bed shift (``ACQ_AtsOffsets``),
+        ``p_isocentre = p_visu + dataset.modality_offset`` converts a Visu/DICOM
+        patient coordinate back to the magnet isocentre frame.
+        """
+        value = self._parameter_value("VisuCoreModalityOffset")
+        if value is None:
+            return None
+        array = np.asarray(value, dtype=float)
+        if array.size == 3:
+            return array.reshape(3)
+        return array
 
     def _acquisition_value(self, name, fallback, *, per_package=False):
         """`name` from acqp, else `fallback` from the method (spec 4.2), repeated per slice if per package.
@@ -1778,6 +1929,14 @@ class Dataset:
         axis_size = data_shape[axis]
         if (offset or shared) and parameter.ndim and parameter.shape[0] >= offset + axis_size:
             parameter = parameter[offset : offset + axis_size]
+        if (
+            self._is_disk_reverse_slice_order()
+            and int(self._parameter_value("VisuCoreDim", 2)) < 3
+            and str(self.dim_type[axis]).upper() == "FG_SLICE"
+            and parameter.ndim
+            and parameter.shape[0] == axis_size
+        ):
+            parameter = parameter[::-1]
         return self._align_to_frame_groups(parameter, [axis])
 
     def _align_to_frame_groups(self, parameter, parameter_axes):
@@ -1836,7 +1995,9 @@ class Dataset:
             for name in parameter_file.get_parameters():
                 for group, (prefixes, names) in METADATA_GROUPS.items():
                     if name in names:
-                        field = self._metadata_field(name, "Visu")
+                        group_prefix = "".join(part.capitalize() for part in group.split("_"))
+                        prefix = group_prefix if name.startswith(group_prefix) else "Visu"
+                        field = self._metadata_field(name, prefix)
                     else:
                         # longest prefix first, so VisuAcquisitionProtocol is not
                         # cut at the shorter VisuAcq

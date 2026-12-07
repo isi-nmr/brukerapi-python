@@ -90,7 +90,7 @@ class FrameGroupMerger:
             return
         new_value = parameter.value - 1
 
-        if new_value > 1:
+        if new_value >= 1:
             parameter.value = new_value
         else:
             del dataset._parameters["visu_pars"]["VisuFGOrderDescDim"]
@@ -110,17 +110,34 @@ class FrameGroupMerger:
         except KeyError:
             return
 
-        size = parameter.size[0] - 1
-        parameter.size = size
+        visu_pars = dataset.parameters["visu_pars"]
+        dep_param = visu_pars.params.get("VisuGroupDepVals")
+        dep_entries = list(dep_param.nested) if dep_param is not None else []
 
-        value = parameter.nested
-        for fg_ in value:
-            if fg_[1] == fg:
-                value.remove(fg_)
-        if value:
-            parameter.value = value
+        kept_groups = []
+        kept_deps = []
+        for group in parameter.nested:
+            if group[1] == fg:
+                continue
+            updated = list(group)
+            if dep_param is not None and len(updated) >= 5:
+                old_start, count = int(updated[3]), int(updated[4])
+                updated[3] = len(kept_deps)
+                kept_deps.extend(dep_entries[old_start : old_start + count])
+            kept_groups.append(updated)
+
+        if kept_groups:
+            parameter.size = (len(kept_groups),)
+            parameter.value = kept_groups
         else:
-            del dataset.parameters["visu_pars"]["VisuFGOrderDesc"]
+            del visu_pars["VisuFGOrderDesc"]
+
+        if dep_param is not None:
+            if kept_deps:
+                dep_param.size = (len(kept_deps),)
+                dep_param.value = kept_deps
+            else:
+                del visu_pars["VisuGroupDepVals"]
 
     @classmethod
     def _merge_VisuFGElemId(cls, dataset):

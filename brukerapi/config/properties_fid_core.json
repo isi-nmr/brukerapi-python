@@ -112,7 +112,7 @@
       ]
     },
     {
-      "cmd": "#ACQ_jobs[0][0]",
+      "cmd": "#ACQ_jobs.nested[0][0]",
       "conditions": [
         "@pv_version.split('.')[0]=='360'"
       ]
@@ -140,7 +140,7 @@
       "comment": "spec 3.1: for GO_block_size=continuous the whole block is digitized data. Dividing by NSegments here dropped every segment but the last, because block_count already counts segments"
     },
     {
-      "cmd": "#ACQ_jobs[0][0]",
+      "cmd": "#ACQ_jobs.nested[0][0]",
       "conditions": [
         "@pv_version.split('.')[0]=='360'"
       ]
@@ -349,14 +349,14 @@
       ]
     },
     {
-      "cmd": "#ACQ_size[1] * #ACQ_size[2]",
+      "cmd": "#ACQ_size[1] * #ACQ_size[2] * #NI * #NR",
       "conditions": [
         "@scheme_id=='CSI'",
         "@pv_version.split('.')[0]!='360'"
       ]
     },
     {
-      "cmd": "#ACQ_spatial_size_0 * #ACQ_spatial_size_1",
+      "cmd": "#ACQ_spatial_size_0 * #ACQ_spatial_size_1 * #NI * #NR",
       "conditions": [
         "@scheme_id=='CSI'",
         "@pv_version.split('.')[0]=='360'"
@@ -494,18 +494,36 @@
     {
       "cmd": [
         "#ACQ_size.tuple[0] // 2",
+        "@channels",
         "#NI",
         "#NR"
       ],
       "conditions": [
-        "@scheme_id=='SPECTROSCOPY'"
+        "@scheme_id=='SPECTROSCOPY'",
+        "@pv_version.split('.')[0]!='360'"
       ]
     },
     {
       "cmd": [
+        "#ACQ_jobs.nested[0][0] // 2",
+        "1",
+        "#NI",
+        "#NR"
+      ],
+      "conditions": [
+        "@scheme_id=='SPECTROSCOPY'",
+        "@pv_version.split('.')[0]=='360'"
+      ],
+      "comment": "PV360 spectroscopy fid is channel-combined while uncombined receiver data lives in rawdata.job0"
+    },
+    {
+      "cmd": [
         "#ACQ_size[0]//2",
+        "@channels",
+        "#NI",
         "#ACQ_size[1]",
-        "#ACQ_size[2]"
+        "#ACQ_size[2]",
+        "#NR"
       ],
       "conditions": [
         "@scheme_id=='CSI'",
@@ -514,9 +532,12 @@
     },
     {
       "cmd": [
-        "#ACQ_jobs[0][0]//2",
+        "#ACQ_jobs.nested[0][0]//2",
+        "1",
+        "#NI",
         "#ACQ_spatial_size_0",
-        "#ACQ_spatial_size_1"
+        "#ACQ_spatial_size_1",
+        "#NR"
       ],
       "conditions": [
         "@scheme_id=='CSI'",
@@ -618,13 +639,13 @@
     },
     
     {
-      "cmd": [0,1,2],
+      "cmd": [0,2,3,1],
       "conditions": [
         "@scheme_id=='SPECTROSCOPY'"
       ]
     },
     {
-      "cmd": [0,1,2],
+      "cmd": [0,3,4,2,5,1],
       "conditions": [
         "@scheme_id in ['CSI']"
       ]
@@ -738,17 +759,34 @@
       "cmd": [
         "#ACQ_size.tuple[0] // 2",
         "#NI",
-        "#NR"
+        "#NR",
+        "@channels"
       ],
       "conditions": [
-        "@scheme_id=='SPECTROSCOPY'"
+        "@scheme_id=='SPECTROSCOPY'",
+        "@pv_version.split('.')[0]!='360'"
+      ]
+    },
+    {
+      "cmd": [
+        "#ACQ_jobs.nested[0][0] // 2",
+        "#NI",
+        "#NR",
+        "1"
+      ],
+      "conditions": [
+        "@scheme_id=='SPECTROSCOPY'",
+        "@pv_version.split('.')[0]=='360'"
       ]
     },
     {
       "cmd": [
         "#ACQ_size[0]//2",
         "#ACQ_size[1]",
-        "#ACQ_size[2]"
+        "#ACQ_size[2]",
+        "#NI",
+        "#NR",
+        "@channels"
       ],
       "conditions": [
         "@scheme_id=='CSI'",
@@ -757,9 +795,12 @@
     },
     {
       "cmd": [
-        "#ACQ_jobs[0][0]//2",
+        "#ACQ_jobs.nested[0][0]//2",
         "#ACQ_spatial_size_0",
-        "#ACQ_spatial_size_1"
+        "#ACQ_spatial_size_1",
+        "#NI",
+        "#NR",
+        "1"
       ],
       "conditions": [
         "@scheme_id=='CSI'",
@@ -902,7 +943,8 @@
       "cmd": [
         "'k_space_encode_step_0'",
         "'object'",
-        "'repetition'"
+        "'repetition'",
+        "'channel'"
       ],
       "conditions": [
         "@scheme_id=='SPECTROSCOPY'"
@@ -912,7 +954,10 @@
       "cmd": [
         "'k_space_encode_step_0'",
         "'k_space_encode_step_1'",
-        "'k_space_encode_step_2'"
+        "'k_space_encode_step_2'",
+        "'object'",
+        "'repetition'",
+        "'channel'"
       ],
       "conditions": [
         "@scheme_id=='CSI'"

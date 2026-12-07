@@ -864,3 +864,56 @@ def test_acquisition_affine_agrees_with_the_reconstruction(relative_path):
             acquired = round(fov[2] / np.linalg.norm(step))
             ends = (corner + step * (acquired - sizes[2]) / 2, corner + step * ((acquired + sizes[2]) / 2 - 1))
             assert min(np.linalg.norm(end - expected) for end in ends) <= 0.5 * np.linalg.norm(step) + 1e-6, relative_path
+
+
+def test_ats_center_distance_and_modality_offset_are_exposed_without_shifting_affine(tmp_path):
+    """Spec 5.8/7.2/12 (#167): expose ATS metadata while keeping `affine` in the Visu frame."""
+    proc = tmp_path / "32" / "pdata" / "1"
+    position = np.array([[-12.5, -12.5, -2.32635481]])
+    modality_offset = np.array([[0.0, 0.0, -10.07598894]])
+    path = write_2dseq(
+        proc,
+        records={
+            "VisuCoreDim": 3,
+            "VisuCoreSize": np.array([4, 4, 4]),
+            "VisuCoreExtent": np.array([25.0, 25.0, 25.0]),
+            "VisuCoreOrientation": np.eye(3).reshape(1, 9),
+            "VisuCorePosition": position,
+            "VisuCoreAtsCenterDistance": 356.18473476884515,
+            "VisuCoreModalityOffset": modality_offset,
+        },
+        data=np.zeros((4, 4, 4), dtype=np.int16),
+    )
+
+    dataset = Dataset(path, load=LOAD_STAGES["properties"])
+
+    assert dataset.ats_center_distance == pytest.approx(356.18473476884515)
+    assert np.allclose(dataset.modality_offset, [0.0, 0.0, -10.07598894])
+    assert np.allclose(dataset.affine[:3, 3], position[0])
+    assert dataset.metadata["visu_core"]["ats_center_distance"] == pytest.approx(356.18473476884515)
+    assert np.allclose(dataset.metadata["visu_core"]["modality_offset"], modality_offset)
+
+
+def test_ats_center_distance_falls_back_to_acqp_and_returns_none_when_absent(tmp_path):
+    """Spec 5.8 (#167): raw acquisitions read `ACQ_AtsCenterDistance`; absent yields `None`."""
+    exp_with_ats = tmp_path / "1"
+    write_jcampdx(
+        exp_with_ats / "acqp",
+        {
+            "ACQ_word_size": "_32_BIT",
+            "ACQ_sw_version": "<PV-360.3.7>",
+            "BYTORDA": "little",
+            "ACQ_jobs": Verbatim("( 1 )\n(8, 20, 5, 4, 101, 178571.4, 4, 1, <job0>)"),
+            "ACQ_AtsCenterDistance": 356.185,
+        },
+    )
+    write_jcampdx(exp_with_ats / "method", {"Method": "<Bruker:UTE3D>", "PVM_EncNReceivers": 1})
+    write_binary(exp_with_ats / "rawdata.job0", np.zeros(8 * 4, dtype="<i4"), np.dtype("<i4"))
+
+    raw = Dataset(exp_with_ats / "rawdata.job0", load=LOAD_STAGES["parameters"])
+    assert raw.ats_center_distance == pytest.approx(356.185)
+    assert raw.modality_offset is None
+
+    plain = Dataset(write_2dseq(tmp_path / "2" / "pdata" / "1"), load=LOAD_STAGES["properties"])
+    assert plain.ats_center_distance is None
+    assert plain.modality_offset is None
