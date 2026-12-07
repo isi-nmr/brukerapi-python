@@ -50,8 +50,6 @@ REQUIRED_PROPERTIES = {
         "shape_storage",
         "shape_final",
         "num_slice_packages",
-        "slope",
-        "offset",
         "dim_type",
     ],
     "rawdata": ["numpy_dtype", "job_desc", "channels", "shape_storage", "dim_type"],
@@ -188,6 +186,30 @@ class SchemaFid(Schema):
         )
 
     @property
+    def reverse_segment(self):
+        """Segment length after which §6.2 ``REV_ALT_ROWS`` parity restarts at 0.
+
+        Spec 6.2 / 10.2: ``RecoReverseSegment`` (PV6+) is ``0`` for continuous
+        alternation across the stream (e.g. bipolar MGE) and ``PVM_EpiNEchoes``
+        for segmented EPI/EPSI echo trains. When absent (PV5.1), fall back to
+        ``0`` for ``One_scan`` and ``PVM_EpiNEchoes`` (or ``PVM_EncMatrix[1] //
+        NSegments``) for ``ACQ_phase_factor_scans``.
+        """
+        declared = self._dataset._parameter_value("RecoReverseSegment")
+        if declared is not None:
+            return max(int(np.atleast_1d(declared)[0]), 0)
+        if not self.continuous_train:
+            return 0
+        echoes = self._dataset._parameter_value("PVM_EpiNEchoes")
+        if echoes is not None:
+            return max(int(np.atleast_1d(echoes)[0]), 0)
+        enc_matrix = np.atleast_1d(self._dataset._parameter_value("PVM_EncMatrix", []))
+        segments = self._dataset._parameter_value("NSegments")
+        if enc_matrix.size >= 2 and segments is not None and int(segments) > 0:
+            return max(int(enc_matrix[1]) // int(segments), 0)
+        return 0
+
+    @property
     def layouts(self):
         """Dictionary of possible logical layouts of data
 
@@ -232,6 +254,11 @@ class SchemaFid(Schema):
     def deserialize(self, data, layouts):
         data = self._decode_raw_stream(data, layouts)
 
+        if self.mirror_odd_lines and not self.continuous_train:
+            # Spec 6.2/10.1: One_scan (e.g. bipolar MGE) reverses every odd
+            # acquired readout per receiver prior to encoding-space reshaping.
+            data = self._mirror_odd_scans(data)
+
         # Form encoding space
         data = self._acquisitions_to_encode(data, layouts)
 
@@ -241,11 +268,13 @@ class SchemaFid(Schema):
         # Form k-space
         data = self._permute_to_kspace(data, layouts)
 
+        if self.mirror_odd_lines and self.continuous_train:
+            # Spec 6.2/10.1: EPI reverses odd echo-train lines in acquisition
+            # order, before phase-encode sorting by PVM_EncSteps1.
+            data = self._mirror_odd_lines(data)
+
         # Typically for RARE, or EPI
         data = self._reorder_fid_lines(data, dir="FW")
-
-        if self.mirror_odd_lines:
-            data = self._mirror_odd_lines(data)
 
         data = self._reorder_objects(data, dir="FW")
 
@@ -383,26 +412,41 @@ class SchemaFid(Schema):
 
         return data
 
-    def _mirror_odd_lines(self, data):
-        # Both FW and BW run are the same
-        # Order encoding steps for sorting
+    def _mirror_odd_scans(self, data):
+        """Reverse readout samples of odd acquired scans per receiver (spec 6.2)."""
+        receivers = int(self._dataset.channels)
+        if data.shape[0] % receivers:
+            raise InvalidDataset(f"decoded FID sample count {data.shape[0]} is not divisible by the receiver count {receivers} for {self._dataset.path}")
+        scans = np.reshape(data, (-1, receivers, data.shape[1]), order="F").copy()
+        segment = self.reverse_segment
+        if segment > 0:
+            odd_indices = np.flatnonzero((np.arange(scans.shape[2]) % segment) % 2 == 1)
+            scans[:, :, odd_indices] = scans[::-1, :, odd_indices]
+        else:
+            scans[:, :, 1::2] = scans[::-1, :, 1::2]
+        return np.reshape(scans, (-1, data.shape[1]), order="F")
 
-        for index in np.ndindex(data.shape[2:]):
-            index_odd = list(index)
-            index_odd.insert(0, slice(1, data.shape[1], 2))
-            index_odd.insert(0, slice(0, data.shape[0]))
-            index_odd = tuple(index_odd)
-            tmp = data[index_odd]
-            data[index_odd] = tmp[::-1, :]
-        return data
+    def _mirror_odd_lines(self, data):
+        """Reverse readout samples of odd echo-train lines in acquisition order (spec 6.2, 10.2).
+
+        Both FW and BW runs are self-inverse. When ``reverse_segment`` is
+        positive, even/odd parity restarts at 0 (unreversed) every segment so
+        odd-length echo trains stay aligned across shots.
+        """
+        n_lines = data.shape[1]
+        segment = self.reverse_segment
+        odd_indices = np.flatnonzero((np.arange(n_lines) % segment) % 2 == 1) if segment > 0 else slice(1, n_lines, 2)
+        result = data.copy()
+        result[:, odd_indices, ...] = result[::-1, odd_indices, ...]
+        return result
 
     def serialize(self, data, layouts):
         data = self._reorder_objects(data, dir="BW")
 
-        if self.mirror_odd_lines:
-            data = self._mirror_odd_lines(data)
-
         data = self._reorder_fid_lines(data, dir="BW")
+
+        if self.mirror_odd_lines and self.continuous_train:
+            data = self._mirror_odd_lines(data)
 
         data = np.reshape(data, layouts["encoding_permuted"], order="F")
 
@@ -413,6 +457,9 @@ class SchemaFid(Schema):
             (layouts["acquisition_position"][1] // self.acquisition_factor, layouts["storage"][1]),
             order="F",
         )
+
+        if self.mirror_odd_lines and not self.continuous_train:
+            data = self._mirror_odd_scans(data)
 
         data_ = np.zeros(layouts["storage"], dtype=self._dataset.numpy_dtype, order="F")
 
@@ -685,9 +732,9 @@ class SchemaRawdata(Schema):
             data = self._dataset._data
 
         scheme_id = self._dataset._infer_scheme_id()
-        if scheme_id is not None:
+        if scheme_id not in (None, "CART_2D", "CART_3D"):
             raise UnknownAcqSchemeException(
-                f"rawdata-to-k-space is currently supported only for Cartesian PV-360 jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
+                f"rawdata-to-k-space is currently supported only for Cartesian rawdata jobs, but {self._dataset.path} is {scheme_id}; use its acquisition-specific reader"
             )
 
         encoded_dim = self._dataset._parameter_value("ACQ_dim")
@@ -1053,6 +1100,21 @@ class Schema2dseq(Schema):
             raise InvalidDataset(f"complex 2dseq data shape {data.shape} does not match expected shape {expected_shape}")
         return np.stack((data.real, data.imag), axis=axis)
 
+    @staticmethod
+    def _broadcast_frame_scale(values, frames):
+        arr = np.atleast_1d(values).reshape(-1)
+        if arr.size == 1:
+            return np.broadcast_to(arr, (frames,))
+        if arr.size == frames:
+            return arr
+        if arr.size > 0 and frames % arr.size == 0:
+            # spec 6.10: RECO_map_slope / RECO_map_offset are per-object (NI)
+            # and repeat across repetitions (NR) when visu_pars is absent.
+            # Spec 6.11: complex RECO data also reuse the real-frame
+            # coefficients for the appended imaginary block.
+            return np.tile(arr, frames // arr.size)
+        return arr
+
     def _scale_frames(self, data, layouts, dir):
         """
 
@@ -1069,13 +1131,18 @@ class Schema2dseq(Schema):
         # get a float copy of the data array
         data = data.astype(float)
 
-        total_frames = int(self._dataset.shape_frames[0]) if "mask" in layouts else data.shape[-1]
-        slope = self._expand_frame_scale(self._dataset.slope, total_frames)
-        offset = self._expand_frame_scale(self._dataset.offset, total_frames)
+        slope = getattr(self._dataset, "slope", np.array([1.0]))
+        offset = getattr(self._dataset, "offset", np.array([0.0]))
         if "mask" in layouts:
-            flat_mask = layouts["mask"].flatten(order="F")
-            slope = slope[flat_mask]
-            offset = offset[flat_mask]
+            mask = layouts["mask"].flatten(order="F")
+            slope = self._broadcast_frame_scale(slope, mask.size)[mask]
+            offset = self._broadcast_frame_scale(offset, mask.size)[mask]
+
+        # spec 7.4: a parameter that is not frame-group dependent may carry a
+        # single value, which then applies to every frame
+        frames = data.shape[-1]
+        slope = self._broadcast_frame_scale(slope, frames)
+        offset = self._broadcast_frame_scale(offset, frames)
 
         for frame in range(data.shape[-1]):
             if dir == "FW":
@@ -1085,30 +1152,12 @@ class Schema2dseq(Schema):
                 data[..., frame] -= float(offset[frame])
                 data[..., frame] /= float(slope[frame])
 
-        if dir == "BW":
+        if dir == "BW" and np.issubdtype(self._dataset.numpy_dtype, np.integer):
             data = np.round(data)
-            if np.issubdtype(self._dataset.numpy_dtype, np.integer):
-                dtype_limits = np.iinfo(self._dataset.numpy_dtype)
-                data = np.clip(data, dtype_limits.min, dtype_limits.max)
+            dtype_limits = np.iinfo(self._dataset.numpy_dtype)
+            data = np.clip(data, dtype_limits.min, dtype_limits.max)
 
         return data
-
-    def _expand_frame_scale(self, values, total_frames):
-        """Broadcast scalar or half-length (complex RECO fallback) scaling arrays to total_frames."""
-        arr = np.atleast_1d(values)
-        if arr.size == 1:
-            return np.broadcast_to(arr, (total_frames,))
-        if arr.size * 2 == total_frames:
-            image_type = np.atleast_1d(self._dataset._parameter_value("RECO_image_type", []))
-            is_complex = (
-                self._frame_group_axis("FG_COMPLEX") is not None
-                or getattr(self._dataset, "_combined_complex_axis", None) is not None
-                or any("COMPLEX_IMAGE" in str(value).upper() for value in image_type)
-            )
-            if is_complex:
-                # Spec 3.4 / 6.11: real frames first, then imaginary frames with matching scaling
-                return np.concatenate((arr, arr))
-        return arr
 
     def _frames_to_framegroups(self, data, layouts, mask=None):
         """

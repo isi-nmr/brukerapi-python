@@ -205,9 +205,92 @@ def test_spectroscopy_labels_objects_and_repetitions(tmp_path):
     dataset = Dataset(path)
     bart = dataset.to_kspace(bart=True)
 
-    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition"]
-    assert dataset.data.shape == (4, objects, repetitions)
+    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
+    assert dataset.data.shape == (4, objects, repetitions, 1)
     assert [(axis, size) for axis, size in enumerate(bart.shape) if size > 1] == [(0, 4), (9, repetitions), (13, objects)]
+
+
+def test_multichannel_spectroscopy_and_csi_layouts_and_roundtrip(tmp_path):
+    """Spec 3.1 / 5.2: SPECTROSCOPY and CSI preserve channels, NI, and NR axes."""
+    points, receivers, objects, repetitions = 4, 2, 2, 3
+    spec_path = write_fid(
+        tmp_path / "spec_2ch",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": "Spectroscopic",
+            "ACQ_size": np.array([2 * points]),
+            "PULPROG": "<PRESS.ppg>",
+            "NI": objects,
+            "NR": repetitions,
+        },
+        method={"Method": "<Bruker:PRESS>", "PVM_DigNp": points, "PVM_EncNReceivers": receivers},
+        blocks=objects * repetitions,
+    )
+    spec = Dataset(spec_path)
+    assert spec.data.shape == (points, objects, repetitions, receivers)
+    assert spec.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
+    spec_out = tmp_path / "spec_out" / "fid"
+    spec_out.parent.mkdir()
+    spec.write(spec_out)
+    assert spec_out.read_bytes() == spec_path.read_bytes()
+
+    sx, sy = 3, 2
+    csi_path = kblock_fid(
+        tmp_path / "csi_2ch",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_block_size": "Standard_KBlock_Format",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "ACQ_dim": 3,
+            "ACQ_dim_desc": Verbatim("( 3 )\nSpectroscopic Spatial Spatial"),
+            "ACQ_size": np.array([2 * points, sx, sy]),
+            "PULPROG": "<CSI.ppg>",
+            "NI": objects,
+            "NR": repetitions,
+        },
+        method={"Method": "<Bruker:CSI>", "PVM_DigNp": points, "PVM_EncNReceivers": receivers},
+        blocks=sx * sy * objects * repetitions,
+        samples_per_block=2 * points * receivers,
+    )
+    csi = Dataset(csi_path)
+    assert csi.data.shape == (points, sx, sy, objects, repetitions, receivers)
+    assert csi.dim_type == ["k_space_encode_step_0", "k_space_encode_step_1", "k_space_encode_step_2", "object", "repetition", "channel"]
+    csi_out = tmp_path / "csi_out" / "fid"
+    csi_out.parent.mkdir()
+    csi.write(csi_out)
+    assert csi_out.read_bytes() == csi_path.read_bytes()
+
+
+def test_pv360_spectroscopy_fid_uses_acq_jobs_scan_size(tmp_path):
+    """PV360 SVS fid files use ACQ_jobs[0][0] (not placeholder ACQ_size=1024) and store channel-combined data."""
+    points, repetitions = 8, 3
+    samples = np.arange(1, 2 * points * repetitions + 1, dtype="<i4")
+    experiment = tmp_path / "pv360_svs"
+    write_jcampdx(
+        experiment / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.3.5>"],
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": "Spectroscopic",
+            "ACQ_size": 1024,
+            "PULPROG": "<PRESS.ppg>",
+            "NI": 1,
+            "NR": repetitions,
+            "ACQ_jobs": Verbatim(f"( 1 )\n({2 * points}, 1, 4, {repetitions}, 101, 5000, {repetitions}, 1, <job0>)"),
+        },
+    )
+    write_jcampdx(experiment / "method", {"Method": "<Bruker:PRESS>", "PVM_SpecMatrix": points, "PVM_EncNReceivers": 4})
+    path = write_binary(experiment / "fid", samples, np.dtype("<i4"))
+    dataset = Dataset(path)
+    assert dataset.data.shape == (points, 1, repetitions, 1)
+    assert dataset.dim_type == ["k_space_encode_step_0", "object", "repetition", "channel"]
 
 
 def test_field_map_labels_echoes_and_counts_repetitions(tmp_path):
@@ -291,6 +374,125 @@ def test_a_fid_companion_is_shaped_into_acquisitions(tmp_path):
 
     assert companion.dim_type == ["sample", "acquisition"]
     assert companion.data.shape == (digitized, acquisitions)
+
+
+def test_bipolar_mge_reverses_odd_scans_per_receiver_and_round_trips(tmp_path):
+    """Spec 6.2/10.1 (#223): One_scan REV_ALT_ROWS reverses odd echoes per receiver, not odd ky."""
+    read, phase, echoes, receivers = 4, 2, 2, 2
+    # Complex stream in storage order: (sample, receiver, scan) where scan runs echo then phase
+    stream = np.zeros((read, receivers, echoes * phase), dtype=np.complex128)
+    for scan in range(echoes * phase):
+        for ch in range(receivers):
+            stream[:, ch, scan] = (scan + 1) * 100 + (ch + 1) * 10 + np.arange(read) + 1j * (np.arange(read) + 1)
+    flat_complex = stream.reshape((read * receivers, echoes * phase), order="F")
+    stored = np.empty((2 * read * receivers, echoes * phase), dtype="<i4", order="F")
+    stored[0::2, :] = flat_complex.real.astype("<i4")
+    stored[1::2, :] = flat_complex.imag.astype("<i4")
+
+    path = write_fid(
+        tmp_path / "26",
+        acqp={
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "AQ_mod": "qdig",
+            "ACQ_dim": 2,
+            "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+            "ACQ_size": np.array([2 * read, phase]),
+            "ACQ_phase_factor": 1,
+            "ACQ_scan_size": "One_scan",
+            "ACQ_obj_order": np.arange(echoes),
+            "PULPROG": "<MGE.ppg>",
+            "NI": echoes,
+            "NR": 1,
+        },
+        method={
+            "Method": "<Bruker:MGE>",
+            "PVM_DigNp": read,
+            "PVM_EncMatrix": np.array([read, phase]),
+            "PVM_EncSteps1": np.arange(phase) - phase // 2,
+            "PVM_EncNReceivers": receivers,
+        },
+        data=stored.flatten(order="F"),
+    )
+    write_jcampdx(path.parent / "pdata" / "1" / "reco", {"RECO_inp_order": "REV_ALT_ROWS", "RecoReverseSegment": 0})
+
+    with pytest.warns(RuntimeWarning, match="RECO_inp_order=.*disagrees with scheme_id"):
+        dataset = Dataset(path)
+
+    # Shape is (read, phase, object/echo, repetition, channel)
+    assert dataset.data.shape == (read, phase, echoes, 1, receivers)
+    for p in range(phase):
+        for ch in range(receivers):
+            # Even echo (scan = 2*p): unreversed; receiver order preserved
+            assert np.array_equal(dataset.data[:, p, 0, 0, ch], stream[:, ch, 2 * p])
+            # Odd echo (scan = 2*p + 1): reversed along readout only, same receiver
+            assert np.array_equal(dataset.data[:, p, 1, 0, ch], stream[::-1, ch, 2 * p + 1])
+
+    # Exact deserialize -> serialize round-trip
+    reserialized = dataset._schema.serialize(dataset.data, dataset._schema.layouts)
+    assert np.array_equal(reserialized, stored)
+
+
+def test_multishot_epi_reverses_in_train_before_ky_sort_with_odd_segment_and_round_trips(tmp_path):
+    """Spec 6.2/10.2 (#223): EPI reverses before ky sort and restarts parity every RecoReverseSegment."""
+    read, segments, train_len = 4, 2, 3  # odd train length: 2 shots x 3 echoes = 6 lines
+    phase = segments * train_len
+    # Interleaved multi-shot acquisition order: shot 0 gets ky = -3, -1, 1; shot 1 gets ky = -2, 0, 2
+    enc_steps = np.array([-3, -1, 1, -2, 0, 2])
+    # In acquisition order, each block is one shot of `train_len` lines: (read * train_len, segments)
+    acq_lines = np.zeros((read, phase), dtype=np.complex128)
+    for line in range(phase):
+        acq_lines[:, line] = (line + 1) * 10 + np.arange(read) + 1j * (np.arange(read) + 1)
+
+    stored_blocks = acq_lines.reshape((read * train_len, segments), order="F")
+    stored = np.empty((2 * read * train_len, segments), dtype="<i4", order="F")
+    stored[0::2, :] = stored_blocks.real.astype("<i4")
+    stored[1::2, :] = stored_blocks.imag.astype("<i4")
+
+    path = write_fid(
+        tmp_path / "16",
+        acqp={
+            "GO_block_size": "continuous",
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "BYTORDA": "little",
+            "AQ_mod": "qdig",
+            "ACQ_dim": 2,
+            "ACQ_dim_desc": Verbatim("( 2 )\nSpatial Spatial"),
+            "ACQ_size": np.array([2 * read * train_len, segments]),
+            "ACQ_phase_factor": train_len,
+            "ACQ_scan_size": "ACQ_phase_factor_scans",
+            "ACQ_obj_order": 0,
+            "PULPROG": "<EPI.ppg>",
+            "NI": 1,
+            "NR": 1,
+        },
+        method={
+            "Method": "<Bruker:EPI>",
+            "NSegments": segments,
+            "PVM_EpiNEchoes": train_len,
+            "PVM_DigNp": read * train_len,
+            "PVM_EncMatrix": np.array([read, phase]),
+            "PVM_EncSteps1": enc_steps,
+            "PVM_EncNReceivers": 1,
+        },
+        data=stored.flatten(order="F"),
+    )
+    write_jcampdx(path.parent / "pdata" / "1" / "reco", {"RECO_inp_order": "REV_ALT_ROWS", "RecoReverseSegment": train_len})
+
+    dataset = Dataset(path)
+    assert dataset.data.shape == (read, phase, 1, 1, 1)
+
+    # Expected: reverse acq lines where (line % 3) % 2 == 1 -> lines 1 and 4 ONLY
+    # (line 3 is echo 0 of shot 1 and must NOT be reversed), then sort by enc_steps
+    expected_acq = acq_lines.copy()
+    expected_acq[:, [1, 4]] = expected_acq[::-1, [1, 4]]
+    expected_sorted = expected_acq[:, np.argsort(enc_steps)]
+    assert np.array_equal(dataset.data[:, :, 0, 0, 0], expected_sorted)
+
+    # Exact deserialize -> serialize round-trip
+    reserialized = dataset._schema.serialize(dataset.data, dataset._schema.layouts)
+    assert np.array_equal(reserialized, stored)
 
 
 def test_3d_fid_reorders_second_phase_encode_axis_and_roundtrips(tmp_path):
