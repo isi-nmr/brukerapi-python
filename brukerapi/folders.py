@@ -231,7 +231,7 @@ class Folder:
                 if Experiment.contains(path, ["acqp"]):
                     children.append(Experiment(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
                     continue
-                if Processing.contains(path, ["visu_pars"]):
+                if Processing._has_processing_files(path):
                     children.append(Processing(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
                     continue
                 children.append(Folder(path, parent=self, recursive=recursive, dataset_index=self._dataset_index, dataset_state=self._dataset_state))
@@ -499,20 +499,13 @@ class Processing(Folder):
         self.validate()
         super().__init__(path, parent=parent, recursive=recursive, dataset_index=dataset_index, dataset_state=dataset_state)
 
+    @staticmethod
+    def _has_processing_files(path):
+        return any((path / name).is_file() for name in ("visu_pars", "fid_proc.64", "fid_refscan.64"))
+
     def validate(self):
-        """Validate whether the given path exists an leads to a :class:`Processing` folder.
-
-        :raises: :obj:`.NotProcessingFolder`: if the path does not lead to folder, or the folder does not contain an *visu_pars* file
-        """
-        if not self.path.is_dir():
-            raise NotProcessingFolder
-
-        if not self.contains(
-            self.path,
-            [
-                "visu_pars",
-            ],
-        ):
+        """Require a reconstruction or a processed spectroscopy file."""
+        if not self.path.is_dir() or not self._has_processing_files(self.path):
             raise NotProcessingFolder
 
 

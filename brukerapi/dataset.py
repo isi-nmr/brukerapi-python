@@ -546,10 +546,14 @@ class Dataset:
         if file in RELATIVE_PATHS[self.type]:
             rel = RELATIVE_PATHS[self.type][file]
             path = traverse(self.path.parent, rel)
-            if not path.exists() and self.type in {"fid_proc", "fid_refscan"} and rel.startswith("../../"):
-                local = self.path.parent / file
-                if local.exists():
-                    return local
+            if self.type in {"fid_proc", "fid_refscan"} and rel.startswith("../../"):
+                directory = self.path.parent
+                local = directory / file
+                if local.is_file():
+                    # Dataset.write() places both acquisition files beside the exported binary.
+                    has_local_acquisition = (directory / "acqp").is_file() and (directory / "method").is_file()
+                    if has_local_acquisition or not path.exists():
+                        return local
             return path
         return as_path(file)
 

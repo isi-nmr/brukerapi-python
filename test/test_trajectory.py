@@ -3,8 +3,10 @@ from pathlib import Path
 import pytest
 
 from brukerapi.dataset import Dataset
+from test.conftest import TEST_DATA_ROOT, _is_required_github_data_file, _iter_corpus_files
 
-TRAJ_PATHS = sorted(Path("test/test_data").rglob("traj"))
+TRAJECTORY_FIXTURES = sorted(path for path in _iter_corpus_files(TEST_DATA_ROOT) if path.name in {"traj", "trajDC", "b0"})
+TRAJ_PATHS = [path for path in TRAJECTORY_FIXTURES if path.name == "traj"]
 
 
 @pytest.mark.parametrize("traj_path", TRAJ_PATHS, ids=[str(path) for path in TRAJ_PATHS])
@@ -38,8 +40,8 @@ def test_traj_loads_from_parent_fid(traj_path):
     assert dataset.traj.size > 0
 
 
-TRAJ_DC_PATHS = sorted(Path("test/test_data").rglob("trajDC"))
-B0_PATHS = sorted(Path("test/test_data").rglob("b0"))
+TRAJ_DC_PATHS = [path for path in TRAJECTORY_FIXTURES if path.name == "trajDC"]
+B0_PATHS = [path for path in TRAJECTORY_FIXTURES if path.name == "b0"]
 
 
 @pytest.mark.parametrize("traj_dc_path", TRAJ_DC_PATHS, ids=[str(path) for path in TRAJ_DC_PATHS])
@@ -120,3 +122,21 @@ def test_synthetic_b0_and_traj_dc_round_trip_with_bytorda(tmp_path, bytorda, exp
     assert np.allclose(b0.data, b0_complex)
     assert b0.dim_type == ["sample", "projection"]
     assert np.array_equal(b0._schema.serialize(b0.data, b0._schema.layouts), b0_stored)
+
+
+@pytest.mark.parametrize("filename", ["b0", "trajDC"])
+def test_github_lfs_hydrates_optional_trajectory_binaries(filename):
+    assert _is_required_github_data_file(Path("UTE3D") / filename)
+
+
+def test_corpus_discovery_ignores_git_lfs_object_directories(tmp_path):
+    experiment = tmp_path / "UTE3D"
+    experiment.mkdir()
+    expected = experiment / "b0"
+    expected.touch()
+    git_objects = tmp_path / ".git" / "lfs" / "objects" / "21" / "b0"
+    git_objects.mkdir(parents=True)
+    (git_objects / "b0").touch()
+    (tmp_path / "b0").mkdir()
+
+    assert list(_iter_corpus_files(tmp_path)) == [expected]

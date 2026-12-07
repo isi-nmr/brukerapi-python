@@ -221,7 +221,8 @@ def test_study_get_dataset_still_raises_when_an_experiment_has_no_raw_data(tmp_p
         Study(study).get_dataset("26")
 
 
-def test_processing_and_study_discover_fid_proc_and_fid_refscan_by_default(tmp_path):
+@pytest.mark.parametrize("with_visu_pars", [True, False])
+def test_processing_and_study_discover_fid_proc_and_fid_refscan_by_default(tmp_path, with_visu_pars):
     """Spec 3.5: PV360 3.0+ spectroscopy PROCNOs store fid_proc.64 and fid_refscan.64
     alongside visu_pars; Folder, Study, and Processing discover them by default."""
     study_dir = tmp_path / "study"
@@ -230,7 +231,8 @@ def test_processing_and_study_discover_fid_proc_and_fid_refscan_by_default(tmp_p
     write_jcampdx(study_dir / "subject", {"SUBJECT_id": ["<mrs>"], "SUBJECT_study_nr": 1})
     write_jcampdx(exp_dir / "acqp", {"ACQ_sw_version": ["<PV-360.3.6>"], "BYTORDA": "little"})
     write_jcampdx(exp_dir / "method", {"PVM_SpecMatrix": np.array([4]), "PVM_EncNReceivers": 1})
-    write_jcampdx(proc_dir / "visu_pars", {"VisuCreatorVersion": ["<360.3.6>"]})
+    if with_visu_pars:
+        write_jcampdx(proc_dir / "visu_pars", {"VisuCreatorVersion": ["<360.3.6>"]})
 
     vals = np.arange(8, dtype="<f8")
     write_binary(proc_dir / "fid_proc.64", vals, np.dtype("<f8"))
@@ -242,9 +244,29 @@ def test_processing_and_study_discover_fid_proc_and_fid_refscan_by_default(tmp_p
 
     study = Study(study_dir)
     assert {ds.path.name for ds in study.get_dataset_list_rec()} == {"fid_proc.64", "fid_refscan.64"}
+    assert [entry.path for entry in study.get_processing_list()] == [proc_dir]
 
     # Round-trip export of fid_proc.64 into a standalone directory reloads cleanly.
     out_dir = tmp_path / "exported"
     proc["fid_proc.64"].write(out_dir / "fid_proc.64")
     reloaded = Dataset(out_dir / "fid_proc.64")
     assert np.array_equal(reloaded.data, proc["fid_proc.64"].data)
+
+
+@pytest.mark.parametrize("filename", ["fid_proc.64", "fid_refscan.64"])
+def test_spectroscopy_export_reloads_its_own_acquisition_parameters(tmp_path, filename):
+    for name, echo_time in (("source", 10), ("other", 99)):
+        experiment = tmp_path / name
+        write_jcampdx(experiment / "acqp", {"BYTORDA": "little", "ACQ_sw_version": ["<PV-360.3.6>"]})
+        write_jcampdx(experiment / "method", {"PVM_SpecMatrix": np.array([4]), "PVM_SpecNEchoPoints": 4, "PVM_EncNReceivers": 1, "PVM_EchoTime": echo_time})
+
+    path = tmp_path / "source" / "pdata" / "1" / filename
+    write_binary(path, np.arange(8), np.dtype("<f8"))
+    dataset = Dataset(path)
+
+    output = tmp_path / "other" / "exports" / "roundtrip" / filename
+    dataset.write(output)
+
+    reloaded = Dataset(output)
+    assert reloaded.TE == dataset.TE == 10
+    assert np.array_equal(reloaded.data, dataset.data)
