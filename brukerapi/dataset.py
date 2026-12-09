@@ -31,7 +31,7 @@ from .exceptions import (
 from .jcampdx import JCAMPDX
 from .paths import as_path, file_size, listdir, read_array, traverse, with_suffix
 from .schemas import Schema2dseq, SchemaFid, SchemaFidCompanion, SchemaRawdata, SchemaSer, SchemaTraj
-from .utils import DATTYPE_WORD_TYPES, transposed_size
+from .utils import DATTYPE_WORD_TYPES, parse_pvtime, transposed_size
 
 LOAD_STAGES = {
     "empty": 0,
@@ -45,6 +45,7 @@ RECIPE_EVAL_NAMESPACE = {
     "abs": abs,
     "datetime": datetime,
     "DATTYPE_WORD_TYPES": DATTYPE_WORD_TYPES,
+    "parse_pvtime": parse_pvtime,
     "transposed_size": transposed_size,
     # A recipe must size a file through this rather than os.stat: an archive
     # member has no filesystem path (see brukerapi.paths).
@@ -114,152 +115,86 @@ DEFAULT_STATES = {
     },
 }
 
+_EXPNO_RELATIVE_PATHS = {
+    "method": "./method",
+    "imnd": "./imnd",
+    "acqp": "./acqp",
+    "acqp.out": "./acqp.out",
+    "configscan": "./configscan",
+    "shim": "./shim",
+    "shimcondition": "./shimcondition",
+    "uxnmr.par": "./uxnmr.par",
+    "specpar": "./specpar",
+    "subject": "../subject",
+    "ResultState": "../ResultState",
+    "study.MR": "../study.MR",
+    "study.PT": "../study.PT",
+    "reco": "./pdata/1/reco",
+    "reco.out": "./pdata/1/reco.out",
+    "methreco": "./pdata/1/methreco",
+    "pvmeta": "./pdata/1/pvmeta",
+    "d3proc": "./pdata/1/d3proc",
+    "id": "./pdata/1/id",
+    "procs": "./pdata/1/procs",
+    "roi": "./pdata/1/roi",
+    "isa": "./pdata/1/isa",
+    "visu_pars": "./pdata/1/visu_pars",
+    "AdjStatePerScan": "./AdjStatePerScan",
+    "AdjStatePerStudy": "../AdjStatePerStudy",
+}
+
+_TOPSPIN_ACQUISITION_PATHS = {
+    "acqus": "./acqus",
+    "acqu": "./acqu",
+    "acqu2s": "./acqu2s",
+    "acqu2": "./acqu2",
+    "acqu3s": "./acqu3s",
+    "acqu3": "./acqu3",
+    "acqu4s": "./acqu4s",
+    "acqu4": "./acqu4",
+}
+
+
+_PROCNO_RELATIVE_PATHS = {
+    "method": "../../method",
+    "imnd": "../../imnd",
+    "acqp": "../../acqp",
+    "acqp.out": "../../acqp.out",
+    "configscan": "../../configscan",
+    "shim": "../../shim",
+    "shimcondition": "../../shimcondition",
+    "uxnmr.par": "../../uxnmr.par",
+    "specpar": "../../specpar",
+    "subject": "../../../subject",
+    "ResultState": "../../../ResultState",
+    "study.MR": "../../../study.MR",
+    "study.PT": "../../../study.PT",
+    "reco": "./reco",
+    "reco.out": "./reco.out",
+    "methreco": "./methreco",
+    "pvmeta": "./pvmeta",
+    "d3proc": "./d3proc",
+    "id": "./id",
+    "procs": "./procs",
+    "roi": "./roi",
+    "isa": "./isa",
+    "visu_pars": "./visu_pars",
+    "AdjStatePerScan": "../../AdjStatePerScan",
+    "AdjStatePerStudy": "../../../AdjStatePerStudy",
+}
+
 RELATIVE_PATHS = {
     "fid": {
-        "method": "./method",
-        "imnd": "./imnd",
-        "acqp": "./acqp",
-        "acqus": "./acqus",
-        "acqu": "./acqu",
-        "acqu2s": "./acqu2s",
-        "acqu2": "./acqu2",
-        "acqu3s": "./acqu3s",
-        "acqu3": "./acqu3",
-        "acqu4s": "./acqu4s",
-        "acqu4": "./acqu4",
-        "configscan": "./configscan",
-        "uxnmr.par": "./uxnmr.par",
-        "specpar": "./specpar",
-        "subject": "../subject",
-        "ResultState": "../ResultState",
-        "study.MR": "../study.MR",
-        "study.PT": "../study.PT",
-        "reco": "./pdata/1/reco",
-        "methreco": "./pdata/1/methreco",
-        "pvmeta": "./pdata/1/pvmeta",
-        "d3proc": "./pdata/1/d3proc",
-        "id": "./pdata/1/id",
-        "procs": "./pdata/1/procs",
-        "roi": "./pdata/1/roi",
-        "isa": "./pdata/1/isa",
-        "visu_pars": "./pdata/1/visu_pars",
-        "AdjStatePerScan": "./AdjStatePerScan",
-        "AdjStatePerStudy": "../AdjStatePerStudy",
+        **_EXPNO_RELATIVE_PATHS,
+        **_TOPSPIN_ACQUISITION_PATHS,
     },
-    "fid_proc": {
-        "method": "../../method",
-        "imnd": "../../imnd",
-        "acqp": "../../acqp",
-        "configscan": "../../configscan",
-        "uxnmr.par": "../../uxnmr.par",
-        "specpar": "../../specpar",
-        "subject": "../../../subject",
-        "ResultState": "../../../ResultState",
-        "study.MR": "../../../study.MR",
-        "study.PT": "../../../study.PT",
-        "reco": "./reco",
-        "methreco": "./methreco",
-        "pvmeta": "./pvmeta",
-        "d3proc": "./d3proc",
-        "id": "./id",
-        "procs": "./procs",
-        "roi": "./roi",
-        "isa": "./isa",
-        "visu_pars": "./visu_pars",
-        "AdjStatePerScan": "../../AdjStatePerScan",
-        "AdjStatePerStudy": "../../../AdjStatePerStudy",
-    },
-    "fid_refscan": {
-        "method": "../../method",
-        "imnd": "../../imnd",
-        "acqp": "../../acqp",
-        "subject": "../../../subject",
-        "reco": "./reco",
-        "methreco": "./methreco",
-        "pvmeta": "./pvmeta",
-        "d3proc": "./d3proc",
-        "visu_pars": "./visu_pars",
-        "AdjStatePerScan": "../../AdjStatePerScan",
-        "AdjStatePerStudy": "../../../AdjStatePerStudy",
-    },
-    "2dseq": {
-        "method": "../../method",
-        "imnd": "../../imnd",
-        "acqp": "../../acqp",
-        "configscan": "../../configscan",
-        "uxnmr.par": "../../uxnmr.par",
-        "specpar": "../../specpar",
-        "subject": "../../../subject",
-        "ResultState": "../../../ResultState",
-        "study.MR": "../../../study.MR",
-        "study.PT": "../../../study.PT",
-        "reco": "./reco",
-        "methreco": "./methreco",
-        "pvmeta": "./pvmeta",
-        "d3proc": "./d3proc",
-        "id": "./id",
-        "procs": "./procs",
-        "roi": "./roi",
-        "isa": "./isa",
-        "visu_pars": "./visu_pars",
-        "AdjStatePerScan": "../../AdjStatePerScan",
-        "AdjStatePerStudy": "../../../AdjStatePerStudy",
-    },
-    "traj": {
-        "method": "./method",
-        "imnd": "./imnd",
-        "acqp": "./acqp",
-        "configscan": "./configscan",
-        "uxnmr.par": "./uxnmr.par",
-        "specpar": "./specpar",
-        "subject": "../subject",
-        "ResultState": "../ResultState",
-        "study.MR": "../study.MR",
-        "study.PT": "../study.PT",
-        "reco": "./pdata/1/reco",
-        "methreco": "./pdata/1/methreco",
-        "pvmeta": "./pdata/1/pvmeta",
-        "d3proc": "./pdata/1/d3proc",
-        "id": "./pdata/1/id",
-        "procs": "./pdata/1/procs",
-        "roi": "./pdata/1/roi",
-        "isa": "./pdata/1/isa",
-        "visu_pars": "./pdata/1/visu_pars",
-        "AdjStatePerScan": "./AdjStatePerScan",
-        "AdjStatePerStudy": "../AdjStatePerStudy",
-    },
-    "rawdata": {
-        "method": "./method",
-        "imnd": "./imnd",
-        "acqp": "./acqp",
-        "configscan": "./configscan",
-        "uxnmr.par": "./uxnmr.par",
-        "specpar": "./specpar",
-        "subject": "../subject",
-        "ResultState": "../ResultState",
-        "study.MR": "../study.MR",
-        "study.PT": "../study.PT",
-        "reco": "./pdata/1/reco",
-        "methreco": "./pdata/1/methreco",
-        "pvmeta": "./pdata/1/pvmeta",
-        "d3proc": "./pdata/1/d3proc",
-        "id": "./pdata/1/id",
-        "procs": "./pdata/1/procs",
-        "roi": "./pdata/1/roi",
-        "isa": "./pdata/1/isa",
-        "visu_pars": "./pdata/1/visu_pars",
-        "AdjStatePerScan": "./AdjStatePerScan",
-        "AdjStatePerStudy": "../AdjStatePerStudy",
-    },
+    "fid_proc": dict(_PROCNO_RELATIVE_PATHS),
+    "fid_refscan": dict(_PROCNO_RELATIVE_PATHS),
+    "2dseq": dict(_PROCNO_RELATIVE_PATHS),
+    "traj": dict(_EXPNO_RELATIVE_PATHS),
+    "rawdata": dict(_EXPNO_RELATIVE_PATHS),
     "ser": {
-        "acqus": "./acqus",
-        "acqu": "./acqu",
-        "acqu2s": "./acqu2s",
-        "acqu2": "./acqu2",
-        "acqu3s": "./acqu3s",
-        "acqu3": "./acqu3",
-        "acqu4s": "./acqu4s",
-        "acqu4": "./acqu4",
+        **_TOPSPIN_ACQUISITION_PATHS,
         "method": "./method",
         "acqp": "./acqp",
         "procs": "./pdata/1/procs",
@@ -303,9 +238,19 @@ METADATA_GROUPS = {
     "visu_subject": (("VisuSubject",), ()),
     "visu_study": (("VisuStudy",), ()),
     "visu_series": (("VisuSeries",), ("VisuExperimentNumber", "VisuProcessingNumber")),
-    "visu_equipment": ((), ("VisuManufacturer", "VisuAcqSoftwareVersion", "VisuInstitution", "VisuStation")),
-    "visu_acq": (("VisuAcq", "VisuAcquisition"), ()),
+    "visu_equipment": ((), ("VisuManufacturer", "VisuAcqSoftwareVersion", "VisuInstitution", "VisuStation", "VisuSystemOrderNumber")),
+    "visu_acq": (("VisuAcq", "VisuAcquisition"), ("VisuMagneticFieldStrength",)),
+    "visu_cardiac": (("VisuCardiac",), ()),
+    "visu_resp": (("VisuResp",), ()),
+    "visu_coil_receive": (("VisuCoilReceive",), ()),
+    "visu_coil_transmit": (("VisuCoilTransmit",), ()),
+    "visu_contrast_agent": (("VisuContrastAgent",), ()),
+    "visu_mrs": (("VisuMrs",), ()),
+    "visu_ct": (("VisuCt",), ()),
+    "visu_pt": (("VisuPt",), ()),
     "subject": (("SUBJECT_", "CMN_study_"), ()),
+    "study_mr": (("MR_study_",), ()),
+    "study_pt": (("PT_study_",), ()),
 }
 
 # What "could not read this parameter file" looks like. FileNotFoundError is the
@@ -930,6 +875,16 @@ class Dataset:
         return settings[index] if index is not None and index < len(settings) else None
 
     @property
+    def rawdata_rx_filter_info(self):
+        """The §5.3 receiver-filter info record paired with this rawdata job, if present."""
+        index = self._rawdata_job_index()
+        try:
+            info = self["ACQ_RxFilterInfo"].nested
+        except KeyError:
+            info = []
+        return info[index] if index is not None and index < len(info) else None
+
+    @property
     def rawdata_job_discarded(self):
         """Whether §13.1 says this job's data is intentionally not written."""
         settings = self.rawdata_job_settings
@@ -1131,15 +1086,17 @@ class Dataset:
         pulprog = str(self._parameter_value("PULPROG", "")).upper()
         method = str(self._parameter_value("Method") or self._parameter_value("IMND_method", "")).upper()
         family = f"{pulprog} {method}"
+        traversal = str(self._parameter_value("VisuAcqKSpaceTraversal", ""))
+        is_epi = str(self._parameter_value("VisuAcqIsEpiSequence", "")).casefold() == "yes"
 
-        if "SPIRAL" in family or self._parameter_value("PVM_SpiralNbOfInterleaves") is not None:
+        if "SPIRAL" in family or self._parameter_value("PVM_SpiralNbOfInterleaves") is not None or traversal == "SpiralTraversal":
             return "SPIRAL"
         if "ZTE" in family:
             return "ZTE"
 
         n_projections = self._parameter_value("NPro")
         if self.type == "traj":
-            return "RADIAL" if n_projections is not None and int(n_projections) > 0 else None
+            return "RADIAL" if traversal == "RadialTraversal" or (n_projections is not None and int(n_projections) > 0) else None
 
         if "CSI" in family:
             return "CSI"
@@ -1147,14 +1104,16 @@ class Dataset:
             return "FIELD_MAP"
         if "DTIEPI" in family or "EPSI" in family:
             return "dEPI"
-        if "EPI" in family:
+        if "EPI" in family or is_epi:
             return "EPI"
         dim = self._parameter_value("ACQ_dim")
         descriptions = np.atleast_1d(self._parameter_value("ACQ_dim_desc", [])).tolist()
-        if descriptions and descriptions[0] == "Spectroscopic":
-            return "SPECTROSCOPY" if int(dim) == 1 else "CSI"
+        if any(str(description) == "Spectroscopic" for description in descriptions):
+            return "SPECTROSCOPY" if dim is not None and int(dim) == 1 else "CSI"
 
-        if n_projections is not None and int(n_projections) > 0 and ((self.path.parent / "traj").exists() or "RADIAL" in family or "UTE" in family):
+        if traversal == "RadialTraversal" or (
+            n_projections is not None and int(n_projections) > 0 and ((self.path.parent / "traj").exists() or "RADIAL" in family or "UTE" in family)
+        ):
             return "RADIAL"
 
         acq_size = np.atleast_1d(self._parameter_value("ACQ_size", []))
@@ -1164,6 +1123,9 @@ class Dataset:
             phase_matches = np.array_equal(acq_size[1:dim], enc_matrix[1:dim])
             if read_matches and phase_matches:
                 return f"CART_{dim}D"
+
+        if traversal == "RectilinearTraversal" and dim in (2, 3):
+            return f"CART_{dim}D"
 
         return None
 
@@ -1869,13 +1831,23 @@ class Dataset:
         descriptors = np.atleast_1d(np.asarray(self._parameter_value("ACQ_dim_desc", []))).astype(str)
         if dimension not in (2, 3) or any(descriptor != "Spatial" for descriptor in descriptors):
             raise UnsupportedDatasetType(f"an acquisition affine for {self.path}, whose {dimension} dimensions are {descriptors.tolist()} rather than 2 or 3 spatial (spec 5.1),")
-        matrices = self._acquisition_value("ACQ_grad_matrix", "PVM_SPackArrGradOrient", per_package=True)
+        grad_matrix = self._parameter_value("ACQ_grad_matrix")
+        if grad_matrix is None:
+            grad_matrix = self._parameter_value("ACQ_GradientMatrix")
+        if grad_matrix is not None:
+            matrices = np.asarray(grad_matrix, dtype=float)
+        else:
+            matrices = self._acquisition_value("ACQ_grad_matrix", "PVM_SPackArrGradOrient", per_package=True)
         if matrices is None:
             raise UnsupportedDatasetType(f"an acquisition affine for {self.path}, which carries neither ACQ_grad_matrix nor PVM_SPackArrGradOrient (spec 5.4),")
 
-        generation = str(getattr(self, "pv_version", "") or "").split(".")[0]
+        pv_version = str(getattr(self, "pv_version", "") or "")
+        if not pv_version:
+            pv_version = str(self._parameter_value("ACQ_sw_version", "") or "").replace("PV-", "").replace("PV ", "").strip()
+        generation = pv_version.split(".")[0]
+        is_pv360 = generation == "360" or "ACQ_GradientMatrix" in self or "ACQ_ScanPipeJobSettings" in self
         frame = VISU_DICOM_PV_MATRIX
-        if generation == "360":
+        if is_pv360:
             position = str(self._parameter_value("ACQ_patient_pos", ""))
             if position not in SUBJECT_POSITION_MATRICES:
                 raise UnsupportedDatasetType(
@@ -1942,8 +1914,8 @@ class Dataset:
             if dimension == 3:
                 step = fov[2] / size[2]
                 columns.append(normal * step)
-                # PV5.1 puts partition N/2 at the centre like the in-plane axes; PV6 onwards centres the grid between partitions
-                origin = origin - normal * (fov[2] / 2 - (0.0 if generation == "5" else step / 2))
+                # Pre-PV6 puts partition N/2 at the centre like the in-plane axes; PV6 onwards centres the grid between partitions
+                origin = origin - normal * (fov[2] / 2 - (0.0 if generation in {"2", "3", "4", "5"} else step / 2))
             else:
                 step = spacing
                 for other in (index + 1, index - 1):
@@ -2136,7 +2108,7 @@ class Dataset:
     def metadata(self):
         """Grouped Visu and SUBJECT metadata with snake-case field names.
 
-        The groups are the ones the specification defines (7.1, 7.5-7.9, 9).
+        The groups are the ones the specification defines (7.1, 7.5-7.9, 7.11-7.13, 9).
         Several of them cannot be recognised from a name prefix -- no parameter
         is called ``VisuEquipment*``, and the 7.1 administration group is spelled
         ``VisuUid``/``VisuCreator``/... -- so those members are listed by name.

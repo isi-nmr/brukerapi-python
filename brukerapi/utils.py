@@ -1,4 +1,82 @@
+import datetime
+import re
+
 import numpy as np
+
+_UTC = datetime.timezone.utc  # noqa: UP017 - datetime.UTC requires Python 3.11
+
+_PV_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+_LEGACY_PVTIME_RE = re.compile(r"^(\d{1,2}):(\d{2}):(\d{2})\s+(\d{1,2})\s+([A-Za-z]{3})\s+(\d{4})$")
+_ISO_PVTIME_RE = re.compile(r"^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:[.,](\d+))?(Z|[+-]\d{2}:?\d{2})?$")
+
+
+def parse_pvtime(value):
+    """Parse a ParaVision timestamp in legacy string, ISO-8601 ``pvtime_t``, or struct form (spec 2.2/7.1).
+
+    Accepted representations:
+    - Legacy string: ``HH:MM:SS DD Mon YYYY`` (locale-independent English month names)
+    - ISO-8601 ``pvtime_t`` string: ``YYYY-MM-DDTHH:MM:SS,zzz±HHMM`` (fractional seconds / tz optional)
+    - ``pvtime_t`` struct: ``(seconds, milliseconds, tzMinutes)``
+    - Legacy integer: Unix seconds in UTC (PV5.1 ``ACQ_abs_time``)
+    """
+    if isinstance(value, (int, np.integer)) and not isinstance(value, bool):
+        try:
+            return datetime.datetime.fromtimestamp(int(value), tz=_UTC)
+        except (OverflowError, OSError) as exc:
+            raise ValueError(f"ParaVision epoch timestamp is out of range: {value!r}") from exc
+
+    if isinstance(value, (list, tuple, np.ndarray)):
+        items = list(np.atleast_1d(value).reshape(-1))
+        if len(items) == 1 and isinstance(items[0], str):
+            value = items[0]
+        elif len(items) == 3:
+            seconds, milliseconds, tz_minutes = int(items[0]), int(items[1]), int(items[2])
+            tz = datetime.timezone(datetime.timedelta(minutes=tz_minutes))
+            return datetime.datetime.fromtimestamp(seconds, tz=tz) + datetime.timedelta(milliseconds=milliseconds)
+        else:
+            raise ValueError(f"Unsupported ParaVision timestamp struct: {value!r}")
+
+    if isinstance(value, str):
+        text = value.strip().strip("<>").strip()
+        iso_match = _ISO_PVTIME_RE.match(text)
+        if iso_match:
+            year, month, day, hour, minute, second = (int(iso_match.group(i)) for i in range(1, 7))
+            frac = iso_match.group(7)
+            microsecond = int(frac[:6].ljust(6, "0")) if frac else 0
+            tz_str = iso_match.group(8)
+            if tz_str is None:
+                tz = None
+            elif tz_str == "Z":
+                tz = _UTC
+            else:
+                compact = tz_str.replace(":", "")
+                sign = -1 if compact[0] == "-" else 1
+                tz_offset = sign * (int(compact[1:3]) * 60 + int(compact[3:5]))
+                tz = datetime.timezone(datetime.timedelta(minutes=tz_offset))
+            return datetime.datetime(year, month, day, hour, minute, second, microsecond, tzinfo=tz)
+
+        legacy_match = _LEGACY_PVTIME_RE.match(text)
+        if legacy_match:
+            hour, minute, second, day, month_name, year = legacy_match.groups()
+            month = _PV_MONTHS.get(month_name.lower())
+            if month is not None:
+                return datetime.datetime(int(year), month, int(day), int(hour), int(minute), int(second))
+
+    raise ValueError(f"Unsupported ParaVision timestamp: {value!r}")
+
 
 # Spec 8: DATTYPE is the legacy d3proc word type, written as the symbol rather
 # than the ordinal. `#define ip_float ip_int` means it cannot express float

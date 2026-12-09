@@ -3407,11 +3407,14 @@
         "TE": 16.5,
         "TR": 2500,
         "channels": 4,
+        "date": "2024-07-25 10:31:59.898000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 0.000114,
+        "group_delay": 0.0,
         "id": "RawData_Navigator_PRESS_1H__",
         "job_desc": [
             272,
@@ -3430,17 +3433,21 @@
             272,
             4,
             256
-        ]
+        ],
+        "sw_hz": 4385.964912280701
     },
     "RawData_job0_DTI_EPI_seg_30dir_sat__": {
         "TE": 0.7168,
         "TR": 2000,
         "channels": 4,
+        "date": "2024-07-25 09:59:33.635000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 2.8000000000000003e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_DTI_EPI_seg_30dir_sat__",
         "job_desc": [
             5808,
@@ -3459,17 +3466,21 @@
             5808,
             4,
             700
-        ]
+        ],
+        "sw_hz": 178571.42857142855
     },
     "RawData_job0_DTI_EPI_seg_30dir_sat_multi__": {
         "TE": 0.7168,
         "TR": 2000,
         "channels": 4,
+        "date": "1970-01-01 00:00:00+00:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 2.8000000000000003e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_DTI_EPI_seg_30dir_sat_multi__",
         "job_desc": [
             5808,
@@ -3488,17 +3499,21 @@
             5808,
             4,
             1300
-        ]
+        ],
+        "sw_hz": 178571.42857142855
     },
     "RawData_job0_PRESS_1H__": {
         "TE": 16.5,
         "TR": 2500,
         "channels": 4,
+        "date": "2024-07-25 10:31:59.898000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 0.000114,
+        "group_delay": 76.08333333333333,
         "id": "RawData_job0_PRESS_1H__",
         "job_desc": [
             4096,
@@ -3517,17 +3532,21 @@
             4096,
             4,
             256
-        ]
+        ],
+        "sw_hz": 4385.964912280701
     },
     "RawData_job0_T1_FLASH_3D_iso__": {
         "TE": 8,
         "TR": 50,
         "channels": 4,
+        "date": "2024-07-25 09:18:14.883000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 2.5e-05,
+        "group_delay": 0.0,
         "id": "RawData_job0_T1_FLASH_3D_iso__",
         "job_desc": [
             320,
@@ -3546,17 +3565,21 @@
             320,
             4,
             16960
-        ]
+        ],
+        "sw_hz": 20000
     },
     "RawData_job0_T1_FLASH__": {
         "TE": 4,
         "TR": 200,
         "channels": 4,
+        "date": "2024-07-25 09:15:09.381000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.7e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T1_FLASH__",
         "job_desc": [
             400,
@@ -3575,17 +3598,21 @@
             400,
             4,
             2592
-        ]
+        ],
+        "sw_hz": 74626.86567164179
     },
     "RawData_job0_T1_RARE__": {
         "TE": 7.5,
         "TR": 800,
         "channels": 4,
+        "date": "2024-07-25 09:35:39.125000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 5.2e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T1_RARE__",
         "job_desc": [
             512,
@@ -3604,17 +3631,21 @@
             512,
             4,
             2304
-        ]
+        ],
+        "sw_hz": 96153.84615384616
     },
     "RawData_job0_T2_TurboRARE__": {
         "TE": 8.25,
         "TR": 2500,
         "channels": 4,
+        "date": "2024-07-25 09:32:41.459000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 7.499999999999999e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2_TurboRARE__",
         "job_desc": [
             512,
@@ -3633,17 +3664,21 @@
             512,
             4,
             2304
-        ]
+        ],
+        "sw_hz": 66666.66666666667
     },
     "RawData_job0_T2map_MSME__": {
         "TE": 8,
         "TR": 2200,
         "channels": 4,
+        "date": "2024-07-25 09:39:23.181000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.7e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2map_MSME__",
         "job_desc": [
             384,
@@ -3662,17 +3697,21 @@
             384,
             4,
             10560
-        ]
+        ],
+        "sw_hz": 74626.86567164179
     },
     "RawData_job0_T2star_FID_EPI__": {
         "TE": 0.6144,
         "TR": 2000,
         "channels": 4,
+        "date": "2024-07-25 09:59:06.344000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 2.4e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2star_FID_EPI__",
         "job_desc": [
             20480,
@@ -3691,17 +3730,21 @@
             20480,
             4,
             5
-        ]
+        ],
+        "sw_hz": 208333.33333333334
     },
     "RawData_job0_T2star_map_MGE__": {
         "TE": 4.5,
         "TR": 800,
         "channels": 4,
+        "date": "2024-07-25 09:53:18.211000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.4e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2star_map_MGE__",
         "job_desc": [
             512,
@@ -3720,17 +3763,21 @@
             512,
             4,
             1536
-        ]
+        ],
+        "sw_hz": 78125
     },
     "RawData_job0_T2star_map_MGE_mod_all__": {
         "TE": 3.5,
         "TR": 800,
         "channels": 1,
+        "date": "2024-12-04 10:20:04.960000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.7e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2star_map_MGE_mod_all__",
         "job_desc": [
             512,
@@ -3749,17 +3796,21 @@
             512,
             1,
             2048
-        ]
+        ],
+        "sw_hz": 74626.86567164179
     },
     "RawData_job0_T2star_map_MGE_mod_pos__": {
         "TE": 3.5,
         "TR": 800,
         "channels": 1,
+        "date": "2024-12-04 10:16:25.986000+01:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 6.7e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_T2star_map_MGE_mod_pos__",
         "job_desc": [
             512,
@@ -3778,17 +3829,21 @@
             512,
             1,
             2048
-        ]
+        ],
+        "sw_hz": 74626.86567164179
     },
     "RawData_job0_UTE3D__": {
         "TE": 0.006883333333333333,
         "TR": 2.3,
         "channels": 4,
+        "date": "2024-07-25 10:20:07.497000+02:00",
         "dim_type": [
             "sample",
             "channel",
             "scan"
         ],
+        "dwell_s": 2.5e-06,
+        "group_delay": 0.0,
         "id": "RawData_job0_UTE3D__",
         "job_desc": [
             148,
@@ -3807,6 +3862,7 @@
             148,
             4,
             51360
-        ]
+        ],
+        "sw_hz": 200000
     }
 }

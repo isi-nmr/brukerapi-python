@@ -331,6 +331,29 @@ def test_projection_metadata_without_radial_evidence_is_not_inferred_as_radial(t
     assert Dataset._infer_scheme_id(dataset) is None
 
 
+@pytest.mark.parametrize(
+    ("values", "expected"),
+    [
+        ({"PULPROG": "<custom.ppg>", "VisuAcqKSpaceTraversal": "SpiralTraversal"}, "SPIRAL"),
+        ({"PULPROG": "<custom.ppg>", "VisuAcqKSpaceTraversal": "RadialTraversal"}, "RADIAL"),
+        ({"PULPROG": "<custom.ppg>", "VisuAcqIsEpiSequence": "Yes"}, "EPI"),
+        ({"PULPROG": "<custom.ppg>", "ACQ_dim": 2, "VisuAcqKSpaceTraversal": "RectilinearTraversal"}, "CART_2D"),
+        ({"PULPROG": "<custom.ppg>", "ACQ_dim": 3, "ACQ_dim_desc": ["Spatial", "Spectroscopic", "Spatial"]}, "CSI"),
+        ({"PULPROG": "<EPSI.ppg>", "ACQ_dim": 3, "ACQ_dim_desc": ["Spatial", "Spectroscopic", "Spatial"]}, "dEPI"),
+    ],
+)
+def test_infer_scheme_id_uses_visu_traversal_and_any_spectroscopic_axis(tmp_path, values, expected):
+    """Spec 5.1 / 7.9: _infer_scheme_id consults VisuAcqKSpaceTraversal,
+    VisuAcqIsEpiSequence, and any Spectroscopic entry in ACQ_dim_desc."""
+    dataset = SimpleNamespace(
+        type="fid",
+        path=tmp_path / "study" / "1" / "fid",
+        _parameter_value=lambda name, default=None: values.get(name, default),
+    )
+
+    assert Dataset._infer_scheme_id(dataset) == expected
+
+
 @pytest.mark.skipif(not PV51_STUDY_PATH.is_dir(), reason="PV51 test data is not available")
 def test_unknown_cartesian_program_is_inferred_from_encoding_metadata():
     dataset = Dataset(PV51_STUDY_PATH / "10" / "fid", load=LOAD_STAGES["parameters"])
