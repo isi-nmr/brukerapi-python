@@ -27,11 +27,11 @@ def test_unsupported_dataset_type(tmp_path):
         Dataset(path)
 
 
-def test_ser_is_explicitly_unsupported(tmp_path):
+def test_ser_requires_acqus_parameter_file(tmp_path):
     path = tmp_path / "ser"
     path.touch()
 
-    with pytest.raises(UnsupportedDatasetType, match="Dataset type: ser is not supported"):
+    with pytest.raises(IncompleteDataset, match="missing required parameter file: acqus"):
         Dataset(path)
 
 
@@ -98,6 +98,7 @@ def test_dataset_rejects_nonprimary_and_unknown_subtypes(tmp_path, name):
     ("name", "dataset_type", "subtype"),
     [
         ("fid", "fid", ""),
+        ("ser", "ser", ""),
         ("fid_proc.64", "fid_proc", "64"),
         ("2dseq", "2dseq", ""),
         ("traj", "traj", ""),

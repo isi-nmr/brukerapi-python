@@ -1,0 +1,52 @@
+{
+  "exp_id": [
+    {
+      "cmd": "@path.parent.name",
+      "conditions": []
+    },
+    {
+      "cmd": "''",
+      "conditions": []
+    }
+  ],
+  "id": [
+    {
+      "cmd": "@topspin_dataset_id",
+      "conditions": []
+    }
+  ],
+  "sw_hz": [
+    {
+      "cmd": "#SW_h",
+      "conditions": ["#SW_h > 0"]
+    }
+  ],
+  "dwell_s": [
+    {
+      "cmd": "1. / @sw_hz / 2.",
+      "conditions": ["@sw_hz != 0"]
+    }
+  ],
+  "group_delay": [
+    {
+      "cmd": "float(#GRPDLY)",
+      "conditions": ["#GRPDLY >= 0"]
+    }
+  ],
+  "imaging_frequency": [
+    {
+      "cmd": "#SFO1",
+      "conditions": []
+    }
+  ],
+  "nc": [
+    {
+      "cmd": "int(#NC)",
+      "conditions": []
+    },
+    {
+      "cmd": "0",
+      "conditions": []
+    }
+  ]
+}

@@ -30,7 +30,7 @@ from .exceptions import (
 )
 from .jcampdx import JCAMPDX
 from .paths import as_path, file_size, listdir, read_array, traverse, with_suffix
-from .schemas import Schema2dseq, SchemaFid, SchemaFidCompanion, SchemaRawdata, SchemaTraj
+from .schemas import Schema2dseq, SchemaFid, SchemaFidCompanion, SchemaRawdata, SchemaSer, SchemaTraj
 from .utils import DATTYPE_WORD_TYPES, parse_pvtime, transposed_size
 
 LOAD_STAGES = {
@@ -55,6 +55,7 @@ RECIPE_EVAL_NAMESPACE = {
     "len": len,
     "np": np,
     "os": os,
+    "range": range,
     "str": str,
     "tuple": tuple,
 }
@@ -103,6 +104,15 @@ DEFAULT_STATES = {
         "load": LOAD_STAGES["all"],
         "mmap": False,
     },
+    # Spec 3.2: TopSpin ser (and acqus-only 1D fid, e.g. PV360 pv2tsdata/<procno>/).
+    "ser": {
+        "parameter_files": ["acqus"],
+        "optional_parameter_files": ["acqu2s", "acqu3s", "acqu4s", "acqu2", "acqu3", "acqu4", "procs", "acqp", "method"],
+        "property_files": [Path(__file__).parents[0] / "config/properties_ser_core.json", Path(__file__).parents[0] / "config/properties_ser_custom.json"],
+        "load": LOAD_STAGES["all"],
+        "scale": True,
+        "mmap": False,
+    },
 }
 
 _EXPNO_RELATIVE_PATHS = {
@@ -133,6 +143,18 @@ _EXPNO_RELATIVE_PATHS = {
     "AdjStatePerStudy": "../AdjStatePerStudy",
 }
 
+_TOPSPIN_ACQUISITION_PATHS = {
+    "acqus": "./acqus",
+    "acqu": "./acqu",
+    "acqu2s": "./acqu2s",
+    "acqu2": "./acqu2",
+    "acqu3s": "./acqu3s",
+    "acqu3": "./acqu3",
+    "acqu4s": "./acqu4s",
+    "acqu4": "./acqu4",
+}
+
+
 _PROCNO_RELATIVE_PATHS = {
     "method": "../../method",
     "imnd": "../../imnd",
@@ -162,12 +184,23 @@ _PROCNO_RELATIVE_PATHS = {
 }
 
 RELATIVE_PATHS = {
-    "fid": dict(_EXPNO_RELATIVE_PATHS),
+    "fid": {
+        **_EXPNO_RELATIVE_PATHS,
+        **_TOPSPIN_ACQUISITION_PATHS,
+    },
     "fid_proc": dict(_PROCNO_RELATIVE_PATHS),
     "fid_refscan": dict(_PROCNO_RELATIVE_PATHS),
     "2dseq": dict(_PROCNO_RELATIVE_PATHS),
     "traj": dict(_EXPNO_RELATIVE_PATHS),
     "rawdata": dict(_EXPNO_RELATIVE_PATHS),
+    "ser": {
+        **_TOPSPIN_ACQUISITION_PATHS,
+        "method": "./method",
+        "acqp": "./acqp",
+        "procs": "./pdata/1/procs",
+        "proc": "./pdata/1/proc",
+        "subject": "../subject",
+    },
 }
 
 # Properties derived on access rather than stored on the instance, which a
@@ -232,6 +265,7 @@ SUPPORTED_SUBTYPES = {
     "2dseq": {""},
     "traj": {""},
     "rawdata": {"Navigator", "DriftCompensation"},
+    "ser": {""},
 }
 FID_COMPANION_SUBTYPES = {"navFid", "orig", "spiral"}
 
@@ -308,6 +342,8 @@ class Dataset:
             named_rawdata_jobs = sorted(name for name in content if name not in rawdata_jobs and self.is_supported_path(self.path / name, {"rawdata"}))
             if "fid" in content:
                 self.path = self.path / "fid"
+            elif "ser" in content:
+                self.path = self.path / "ser"
             elif "2dseq" in content:
                 self.path = self.path / "2dseq"
             elif rawdata_jobs:
@@ -427,8 +463,18 @@ class Dataset:
         self._set_state(kwargs)
         return self
 
+    def _is_topspin_fid(self):
+        """Return whether this ``fid`` is a TopSpin ``acqus``-only dataset (no ParaVision ``acqp``)."""
+        if self.type != "fid" or self.subtype:
+            return False
+        parent = self.path.parent
+        return not (parent / "acqp").exists() and ((parent / "acqus").exists() or (parent / "acqu").exists())
+
+    def _default_state_key(self):
+        return "ser" if self.type == "ser" or self._is_topspin_fid() else self.type
+
     def _set_state(self, passed):
-        result = deepcopy(getattr(self, "_state", DEFAULT_STATES[self.type]))
+        result = deepcopy(getattr(self, "_state", DEFAULT_STATES[self._default_state_key()]))
         passed = deepcopy(passed)
 
         if "parameter_files" in passed:
@@ -456,7 +502,8 @@ class Dataset:
 
         # Check whether all necessary JCAMP-DX files are present
         if self._state.get("load") >= LOAD_STAGES["parameters"]:
-            for i in DEFAULT_STATES[self.type]["parameter_files"]:
+            state_key = self._default_state_key()
+            for i in DEFAULT_STATES[state_key]["parameter_files"]:
                 param_path = traverse(self.path.parent, RELATIVE_PATHS[self.type][i])
                 available = set(listdir(param_path.parent))
                 if i == "visu_pars" and self.type == "2dseq" and i not in available:
@@ -469,6 +516,8 @@ class Dataset:
                     imnd_path = traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"])
                     if "imnd" in set(listdir(imnd_path.parent)):
                         continue
+                if i == "acqus" and i not in available and "acqu" in available:
+                    continue
                 if i not in available:
                     raise IncompleteDataset(f"missing required parameter file: {i} ({param_path})")
 
@@ -584,24 +633,33 @@ class Dataset:
         # stored as an inert state key, so every caller that asked for the
         # subject silently got a dataset without it -- and an `id` degenerate
         # enough that reporting two studies into one directory overwrote.
-        required = list(DEFAULT_STATES[self.type]["parameter_files"])
+        state_key = self._default_state_key()
+        required = list(DEFAULT_STATES[state_key]["parameter_files"])
         optional = list(self._state.get("optional_parameter_files", []))
         legacy_2dseq = self.type == "2dseq" and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["visu_pars"]).exists()
         if legacy_2dseq:
-            # Experimental legacy PV2.x-3.x reconstruction without visu_pars:
-            # rely on reco/d3proc and pull experiment-level acqp/method/imnd optionally.
+            # Legacy reconstructions without visu_pars read reco/d3proc and may use experiment metadata.
             required = [name for name in required if name != "visu_pars"]
             for extra in ("acqp", "method", "imnd"):
                 if extra not in optional:
                     optional.append(extra)
-        legacy_imnd = (
+
+        fallbacks = {}
+        if (
             "method" in required
             and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["method"]).exists()
             and traverse(self.path.parent, RELATIVE_PATHS[self.type]["imnd"]).exists()
-        )
-        if legacy_imnd:
-            required = ["imnd" if name == "method" else name for name in required]
-        state_parameter_files = ["imnd" if (legacy_imnd and name == "method") else name for name in self._state["parameter_files"] if not (legacy_2dseq and name == "visu_pars")]
+        ):
+            fallbacks["method"] = "imnd"
+        if (
+            "acqus" in required
+            and not traverse(self.path.parent, RELATIVE_PATHS[self.type]["acqus"]).exists()
+            and traverse(self.path.parent, RELATIVE_PATHS[self.type]["acqu"]).exists()
+        ):
+            fallbacks["acqus"] = "acqu"
+
+        required = [fallbacks.get(name, name) for name in required]
+        state_parameter_files = [fallbacks.get(name, name) for name in self._state["parameter_files"] if not (legacy_2dseq and name == "visu_pars")]
         parameter_files = state_parameter_files + optional + self._state.get("add_parameters", [])
         for file in parameter_files:
             try:
@@ -622,7 +680,7 @@ class Dataset:
         reco_path = self._state.get("reco_path")
         if reco_path is not None:
             self.add_parameter_file(reco_path)
-        elif self.type in {"fid", "fid_proc"}:
+        elif (self.type == "fid" and not self._is_topspin_fid()) or self.type == "fid_proc":
             try:
                 self.add_parameter_file("reco")
             except OPTIONAL_PARAMETER_ERRORS as error:
@@ -897,6 +955,69 @@ class Dataset:
 
         return int(self._parameter_value("PVM_EncNReceivers", 1))
 
+    @property
+    def topspin_numpy_dtype(self):
+        """Decode the TopSpin word type and byte order from the acquisition parameters."""
+        dtypa = self._parameter_value("DTYPA", 0)
+        word_type = {"0": "i4", "int": "i4", "1": "f4", "float": "f4", "2": "f8", "double": "f8"}.get(str(dtypa).strip().casefold())
+        if word_type is None:
+            raise InvalidDataset(f"Unsupported TopSpin DTYPA {dtypa!r} in {self.path}")
+        byte_order = ">" if str(self._parameter_value("BYTORDA", 0)) in {"1", "big"} else "<"
+        return np.dtype(word_type).newbyteorder(byte_order)
+
+    @property
+    def topspin_dataset_id(self):
+        """Include the experiment, processing number, and optional voxel in a PV360 export ID."""
+        directory = self.path.parent
+        parent = directory.parent
+        if parent.name == "pv2tsdata":
+            parts = (parent.parent.name, directory.name)
+        elif parent.name == "voxel" and parent.parent.parent.name == "pv2tsdata":
+            proc_dir = parent.parent
+            parts = (proc_dir.parent.parent.name, proc_dir.name, parent.name, directory.name)
+        else:
+            parts = (directory.name,)
+        return "_".join((self.type.upper(), *parts))
+
+    @property
+    def topspin_block_words(self):
+        """Per-FID stored word count in a TopSpin ``ser`` or 1D ``fid`` (spec 3.2).
+
+        Each 1D FID of ``TD`` real words is zero-padded up to a 1024-byte boundary.
+        A 1D TopSpin ``fid`` stored without trailing padding is accepted as-is.
+        """
+        td = int(self["TD"].value)
+        itemsize = self.numpy_dtype.itemsize
+        if self.type == "fid" and self.path.exists() and file_size(self.path) == td * itemsize:
+            return td
+        words_per_kblock = 1024 // itemsize
+        return int(np.ceil(td / words_per_kblock)) * words_per_kblock
+
+    @property
+    def topspin_outer_shape(self):
+        """Indirect dimension sizes ``(TD2, TD3, ...)`` for TopSpin ``ser`` (spec 3.2)."""
+        if self.type == "fid":
+            return ()
+        dims = []
+        for stem in ("acqu2s", "acqu3s", "acqu4s"):
+            params = self._parameters.get(stem) or self._parameters.get(stem[:-1])
+            if params is not None and "TD" in params:
+                dims.append(int(params["TD"].value))
+        if dims:
+            return tuple(dims)
+        block_bytes = self.topspin_block_words * self.numpy_dtype.itemsize
+        if self.path.exists() and block_bytes > 0:
+            size = file_size(self.path)
+            if size > 0 and size % block_bytes == 0:
+                return (size // block_bytes,)
+        return (1,)
+
+    @property
+    def topspin_is_quadrature(self):
+        """Whether TopSpin ``AQ_mod`` stores interleaved complex pairs (spec 5.3)."""
+        aq_mod = self._parameter_value("AQ_mod")
+        return str(aq_mod).casefold() not in {"0", "qf"}
+
     @staticmethod
     def _count_selected(values):
         return sum(str(value).casefold() in {"yes", "on", "1"} for value in values)
@@ -1074,7 +1195,9 @@ class Dataset:
         """
         Load the schema for given data set.
         """
-        if self.type == "fid":
+        if self.type == "ser" or self._is_topspin_fid():
+            self._schema = SchemaSer(self)
+        elif self.type == "fid":
             self._schema = SchemaFid(self)
         elif self.type in {"fid_proc", "fid_refscan"}:
             self._schema = SchemaFidCompanion(self)
@@ -1836,7 +1959,7 @@ class Dataset:
         API: EPI and non-Cartesian raw data require acquisition-specific
         handling.
         """
-        if self.type not in {"fid", "rawdata"}:
+        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid():
             raise UnsupportedDatasetType(f"k-space conversion is not available for {self.type} datasets")
         return self._schema.to_kspace(bart=bart)
 
@@ -1848,7 +1971,7 @@ class Dataset:
         when phase lines, objects, and other supported acquisition dimensions
         must be put into k-space order.
         """
-        if self.type not in {"fid", "rawdata"}:
+        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid():
             raise UnsupportedDatasetType(f"raw acquisition data is not available for {self.type} datasets")
         return self._schema.raw()
 

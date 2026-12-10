@@ -54,6 +54,7 @@ REQUIRED_PROPERTIES = {
     ],
     "rawdata": ["numpy_dtype", "job_desc", "channels", "shape_storage", "dim_type"],
     "traj": ["numpy_dtype", "scheme_id", "traj_type", "shape_storage", "permute", "final", "dim_type"],
+    "ser": ["numpy_dtype", "shape_storage", "shape_final", "dim_type"],
 }
 
 
@@ -62,7 +63,8 @@ class Schema:
 
     def __init__(self, dataset):
         # Check whether the dataset contains all required properties.
-        for property in REQUIRED_PROPERTIES[dataset.type]:
+        schema_type = getattr(self, "SCHEMA_TYPE", dataset.type)
+        for property in REQUIRED_PROPERTIES[schema_type]:
             if not hasattr(dataset, property):
                 if property == "scheme_id":
                     pulprog = dataset._parameter_value("PULPROG", "<missing>")
@@ -659,6 +661,61 @@ class SchemaFidCompanion:
         serialized[0::2] = np.real(data)
         serialized[1::2] = np.imag(data)
         return serialized
+
+
+class SchemaSer(Schema):
+    """Schema for TopSpin ``ser`` and ``acqus``-governed 1D ``fid`` datasets (spec §3.2).
+
+    Handles 1024-byte per-FID zero-padding, ``DTYPA`` (int32/float32/float64),
+    ``BYTORDA`` endianness, quadrature complex assembly, and ``NC`` binary-exponent
+    scaling for integer payloads.
+    """
+
+    SCHEMA_TYPE = "ser"
+
+    @property
+    def layouts(self):
+        return {
+            "storage": self._dataset.shape_storage,
+            "final": self._dataset.shape_final,
+            "td": int(self._dataset["TD"].value),
+            "quadrature": self._dataset.topspin_is_quadrature,
+        }
+
+    def deserialize(self, data, layouts):
+        trimmed = data[: layouts["td"], ...]
+        if layouts["quadrature"]:
+            decoded = trimmed[0::2, ...] + 1j * trimmed[1::2, ...]
+        else:
+            decoded = trimmed
+        nc = int(getattr(self._dataset, "nc", 0) or 0)
+        if self._dataset._state.get("scale", True) and np.issubdtype(self._dataset.numpy_dtype, np.integer) and nc != 0:
+            decoded = decoded * (2.0**nc)
+        return decoded
+
+    def serialize(self, data, layouts):
+        arr = np.asarray(data)
+        nc = int(getattr(self._dataset, "nc", 0) or 0)
+        if self._dataset._state.get("scale", True) and np.issubdtype(self._dataset.numpy_dtype, np.integer) and nc != 0:
+            arr = arr / (2.0**nc)
+        out = np.zeros(layouts["storage"], dtype=self._dataset.numpy_dtype, order="F")
+        td = layouts["td"]
+        if layouts["quadrature"]:
+            real = np.real(arr)
+            imag = np.imag(arr)
+            if np.issubdtype(self._dataset.numpy_dtype, np.integer):
+                limits = np.iinfo(self._dataset.numpy_dtype)
+                real = np.clip(np.round(real), limits.min, limits.max)
+                imag = np.clip(np.round(imag), limits.min, limits.max)
+            out[0:td:2, ...] = real
+            out[1:td:2, ...] = imag
+        else:
+            vals = arr
+            if np.issubdtype(self._dataset.numpy_dtype, np.integer):
+                limits = np.iinfo(self._dataset.numpy_dtype)
+                vals = np.clip(np.round(vals), limits.min, limits.max)
+            out[:td, ...] = vals
+        return out
 
 
 class SchemaTraj(Schema):
