@@ -179,7 +179,7 @@ ParaVision 2.x–3.x datasets that lack ``visu_pars`` (using ``reco`` and/or
 ``d3proc``) or use ``imnd`` in place of ``method`` are supported on an
 **experimental** basis.
 
-Supported primary binaries are ``fid``, ``ser`` (TopSpin and PV360 ``pv2tsdata`` exports),
+Supported primary binaries are ``fid``, ``fid.refscan``, ``ser`` (TopSpin and PV360 ``pv2tsdata`` exports),
 ``fid_proc.64``, ``fid_refscan.64``, ``2dseq``, ``traj``, ``trajDC``, ``b0``, and ``rawdata.jobN``. The reader
 also supports named jobs declared by ``ACQ_jobs``, such as
 ``rawdata.Navigator`` and ``rawdata.echoNavigator``. Known ``fid.spiral``, ``fid.navFid``, and
@@ -194,6 +194,9 @@ Spectroscopy files serve distinct roles across ParaVision and TopSpin workflows:
 * ``fid`` (PV5.1–PV7 EXPNO, or TopSpin 1D): native ParaVision raw acquisition
   stream (governed by ``acqp``/``method``), or a TopSpin 1D FID when ``acqus``
   is present without ``acqp``.
+* ``fid.refscan`` (pre-PV360 3.0 EXPNO): channel-combined 32-bit signed integer
+  spectroscopy reference scan with no 1 kB block padding (predecessor of
+  ``pdata/<procno>/fid_refscan.64``).
 * ``pdata/<procno>/fid_proc.64`` and ``fid_refscan.64`` (PV360 3.0+ PROCNO):
   channel-combined, processed 64-bit float spectroscopy FIDs and reference scans
   with group delay removed and no 1 kB block padding.

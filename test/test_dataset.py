@@ -98,6 +98,7 @@ def test_dataset_rejects_nonprimary_and_unknown_subtypes(tmp_path, name):
     ("name", "dataset_type", "subtype"),
     [
         ("fid", "fid", ""),
+        ("fid.refscan", "fid", "refscan"),
         ("ser", "ser", ""),
         ("fid_proc.64", "fid_proc", "64"),
         ("fid_refscan.64", "fid_refscan", "64"),

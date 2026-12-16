@@ -11,6 +11,20 @@
   ],
   "numpy_dtype": [
     {
+      "cmd": "np.dtype('i4').newbyteorder('>' if #BYTORDA=='big' else '<')",
+      "conditions": [
+        "@subtype=='refscan'"
+      ],
+      "comment": "spec 3.5: pre-PV360 3.0 EXPNO fid.refscan holds interleaved 32-bit signed integers"
+    },
+    {
+      "cmd": "np.dtype('<i4')",
+      "conditions": [
+        "@subtype=='refscan'"
+      ],
+      "comment": "fallback to little-endian int32 when BYTORDA is absent"
+    },
+    {
       "cmd": "np.dtype('f8').newbyteorder('>' if #BYTORDA=='big' else '<')",
       "conditions": [],
       "comment": "spec 3.5: fid_proc.64 / fid_refscan.64 hold 64-bit doubles, whatever the raw acquisition word type is. The .64 suffix is the word size"

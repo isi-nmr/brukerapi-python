@@ -10,6 +10,7 @@ import numpy as np
 import pytest
 
 from brukerapi.dataset import LOAD_STAGES, Dataset
+from brukerapi.exceptions import UnsupportedDatasetType
 from brukerapi.folders import Experiment
 from brukerapi.jcampdx import JCAMPDX
 from brukerapi.utils import transposed_size
@@ -342,6 +343,87 @@ def test_svs_fid_proc_ignores_unused_pvm_matrix_and_refscan_stays_1d(tmp_path):
     assert ds_ref.data.shape == (points,)
     assert ds_ref.dim_type == ["k_space_encode_step_0"]
     assert np.array_equal(ds_ref.data, ref_data)
+
+
+@pytest.mark.parametrize("bytorda", ["little", "big"])
+def test_expno_fid_refscan_is_interleaved_int32(tmp_path, bytorda):
+    """Spec 3.5: pre-PV360 3.0 EXPNO `fid.refscan` stores interleaved 32-bit signed
+    integers (4 * 2 * PVM_SpecMatrix bytes, 1-D even when NR > 1 or nRx > 1)."""
+    points = 12
+    exp = tmp_path / "7"
+    exp.mkdir()
+    write_jcampdx(
+        exp / "acqp",
+        {
+            "ACQ_sw_version": ["<PV-360.1.1>"],
+            "ACQ_dim": 1,
+            "ACQ_word_size": "_32_BIT",
+            "BYTORDA": bytorda,
+            "NR": 8,
+            "SW_h": 3333.33333333333,
+        },
+    )
+    write_jcampdx(
+        exp / "method",
+        {
+            "PVM_SpecMatrix": np.array([points]),
+            "PVM_Matrix": 128,
+            "PVM_EncNReceivers": 4,
+            "PVM_EchoTime": 3.0,
+            "PVM_RepetitionTime": 2500.0,
+        },
+    )
+    dtype = np.dtype("i4").newbyteorder(">" if bytorda == "big" else "<")
+    expected = np.arange(1, points + 1, dtype=np.int32) + 1j * np.arange(-100, -100 + points, dtype=np.int32)
+    interleaved = np.empty(2 * points, dtype=dtype)
+    interleaved[0::2] = expected.real.astype(np.int32)
+    interleaved[1::2] = expected.imag.astype(np.int32)
+    write_binary(exp / "fid.refscan", interleaved, dtype)
+
+    dataset = Dataset(exp / "fid.refscan")
+
+    assert dataset.type == "fid"
+    assert dataset.subtype == "refscan"
+    assert dataset.numpy_dtype == dtype
+    assert dataset.shape_storage == (2 * points,)
+    assert dataset.shape_final == (points,)
+    assert dataset.dim_type == ["k_space_encode_step_0"]
+    assert np.array_equal(dataset.data, expected)
+    assert dataset.TE == 3.0
+    assert dataset.TR == 2500.0
+    assert np.isclose(dataset.sw_hz, 3333.33333333333)
+    assert dataset.id.startswith("FID_REFSCAN_7_")
+
+    with pytest.raises(UnsupportedDatasetType):
+        _ = dataset.raw
+    with pytest.raises(UnsupportedDatasetType):
+        dataset.to_kspace()
+    with pytest.raises(UnsupportedDatasetType):
+        dataset.acquisition_affines()
+
+    roundtrip = tmp_path / "roundtrip" / "fid.refscan"
+    dataset.write(roundtrip)
+    assert roundtrip.read_bytes() == (exp / "fid.refscan").read_bytes()
+    assert np.array_equal(Dataset(roundtrip).data, expected)
+
+
+def test_expno_fid_refscan_falls_back_to_file_size_without_pvm_spec_matrix(tmp_path):
+    """Spec 3.5: fall back to file_size // 4 // 2 when PVM_SpecMatrix is omitted."""
+    points = 6
+    exp = tmp_path / "9"
+    exp.mkdir()
+    write_jcampdx(exp / "acqp", {"ACQ_sw_version": ["<PV 6.0.1>"], "BYTORDA": "little"})
+    write_jcampdx(exp / "method", {"Method": ["<Bruker:STEAM>"]})
+    expected = np.arange(10, 10 + points, dtype=np.int32) + 1j * np.arange(20, 20 + points, dtype=np.int32)
+    interleaved = np.empty(2 * points, dtype="<i4")
+    interleaved[0::2] = expected.real.astype(np.int32)
+    interleaved[1::2] = expected.imag.astype(np.int32)
+    write_binary(exp / "fid.refscan", interleaved, np.dtype("<i4"))
+
+    dataset = Dataset(exp / "fid.refscan")
+
+    assert dataset.data.shape == (points,)
+    assert np.array_equal(dataset.data, expected)
 
 
 def test_a_spectroscopic_acquisition_keeps_its_receiver_count(tmp_path):

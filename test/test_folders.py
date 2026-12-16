@@ -320,3 +320,40 @@ def test_spectroscopy_export_reloads_its_own_acquisition_parameters(tmp_path, fi
     reloaded = Dataset(output)
     assert reloaded.TE == dataset.TE == 10
     assert np.array_equal(reloaded.data, dataset.data)
+
+
+def test_experiment_and_study_discover_fid_refscan_with_distinct_id(tmp_path):
+    """Spec 3.5: EXPNO fid.refscan is discovered alongside fid without colliding on id or get_dataset()."""
+    study_dir = tmp_path / "study"
+    exp_dir = study_dir / "9"
+    exp_dir.mkdir(parents=True)
+    write_jcampdx(study_dir / "subject", {"SUBJECT_id": ["<mrs>"], "SUBJECT_study_nr": 1})
+    write_jcampdx(
+        exp_dir / "acqp",
+        {
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "GO_raw_data_format": "GO_32BIT_SGN_INT",
+            "GO_block_size": "Standard_KBlock_Format",
+            "BYTORDA": "little",
+            "ACQ_dim": 1,
+            "ACQ_dim_desc": ["Spectroscopic"],
+            "ACQ_size": np.array([256]),
+            "NI": 1,
+            "NR": 1,
+            "PULPROG": ["<STEAM.ppg>"],
+        },
+    )
+    write_jcampdx(exp_dir / "method", {"PVM_SpecMatrix": np.array([128]), "PVM_EncNReceivers": 1})
+    write_binary(exp_dir / "fid", np.arange(256, dtype="<i4"), np.dtype("<i4"))
+    write_binary(exp_dir / "fid.refscan", np.arange(256, dtype="<i4") * 2, np.dtype("<i4"))
+
+    exp = Experiment(exp_dir)
+    assert {ds.path.name for ds in exp.get_dataset_list()} == {"fid", "fid.refscan"}
+    assert exp["fid"].id != exp["fid.refscan"].id
+
+    study = Study(study_dir)
+    assert {ds.path.name for ds in study.get_dataset_list_rec()} == {"fid", "fid.refscan"}
+    assert study.get_dataset("9").path.name == "fid"
+    report = study.to_dict(props=["type", "subtype"])
+    assert len(report) == 2
+    assert set(report) == {"FID_9_mrs_1", "FID_REFSCAN_9_mrs_1"}

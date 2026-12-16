@@ -275,7 +275,7 @@ METADATA_GROUPS = {
 OPTIONAL_PARAMETER_ERRORS = (FileNotFoundError, InvalidJcampdxFile, JcampdxFileError, JcampdxVersionError)
 
 SUPPORTED_SUBTYPES = {
-    "fid": {""},
+    "fid": {"", "refscan"},
     "fid_proc": {"64"},
     "fid_refscan": {"64"},
     "2dseq": {""},
@@ -488,11 +488,26 @@ class Dataset:
         parent = self.path.parent
         return not (parent / "acqp").exists() and ((parent / "acqus").exists() or (parent / "acqu").exists())
 
+    def _is_fid_refscan(self):
+        """Return whether this dataset is a pre-PV360 3.0 EXPNO ``fid.refscan`` (spec 3.5)."""
+        return self.type == "fid" and self.subtype == "refscan"
+
     def _default_state_key(self):
         return "ser" if self.type == "ser" or self._is_topspin_fid() else self.type
 
+    def _default_state(self):
+        state = deepcopy(DEFAULT_STATES[self._default_state_key()])
+        if self._is_fid_refscan():
+            # Spec 3.5: pre-PV360 3.0 EXPNO fid.refscan is a 1-D interleaved int32
+            # reference FID stored beside acqp/method (predecessor of fid_refscan.64).
+            state["property_files"] = [
+                Path(__file__).parents[0] / "config/properties_fid_proc_core.json",
+                Path(__file__).parents[0] / "config/properties_fid_custom.json",
+            ]
+        return state
+
     def _set_state(self, passed):
-        result = deepcopy(getattr(self, "_state", DEFAULT_STATES[self._default_state_key()]))
+        result = deepcopy(self._state) if hasattr(self, "_state") else self._default_state()
         passed = deepcopy(passed)
 
         if "parameter_files" in passed:
@@ -730,7 +745,7 @@ class Dataset:
         reco_path = self._state.get("reco_path")
         if reco_path is not None:
             self.add_parameter_file(reco_path)
-        elif (self.type == "fid" and not self._is_topspin_fid()) or self.type == "fid_proc":
+        elif (self.type == "fid" and not self._is_topspin_fid() and not self._is_fid_refscan()) or self.type == "fid_proc":
             try:
                 self.add_parameter_file("reco")
             except OPTIONAL_PARAMETER_ERRORS as error:
@@ -1073,14 +1088,14 @@ class Dataset:
         return sum(str(value).casefold() in {"yes", "on", "1"} for value in values)
 
     def _fid_proc_layout(self):
-        """Return ``(shape, dim_type)`` for ``fid_proc.64`` / ``fid_refscan.64`` (spec 3.5)."""
+        """Return ``(shape, dim_type)`` for ``fid_proc.64`` / ``fid_refscan.64`` / ``fid.refscan`` (spec 3.5)."""
         spec_matrix = self._parameter_value("PVM_SpecMatrix")
         if spec_matrix is None:
             total_complex = int(file_size(self.path) // self.numpy_dtype.itemsize // 2)
             return (total_complex,), ["k_space_encode_step_0"]
 
         n_points = int(np.prod(np.atleast_1d(spec_matrix)))
-        if self.type == "fid_refscan":
+        if self.type == "fid_refscan" or self._is_fid_refscan():
             return (n_points,), ["k_space_encode_step_0"]
 
         # Spec 3.5: fid_proc.64 layout is nPoints x nSlices x nPh1 x nPh2 x nRep
@@ -1247,10 +1262,10 @@ class Dataset:
         """
         if self.type == "ser" or self._is_topspin_fid():
             self._schema = SchemaSer(self)
+        elif self.type in {"fid_proc", "fid_refscan"} or self._is_fid_refscan():
+            self._schema = SchemaFidCompanion(self)
         elif self.type == "fid":
             self._schema = SchemaFid(self)
-        elif self.type in {"fid_proc", "fid_refscan"}:
-            self._schema = SchemaFidCompanion(self)
         elif self.type == "2dseq":
             self._schema = Schema2dseq(self)
         elif self.type == "rawdata":
@@ -1913,7 +1928,7 @@ class Dataset:
             one without a known subject position
 
         """
-        if self.type not in ("fid", "rawdata"):
+        if self.type not in ("fid", "rawdata") or self._is_topspin_fid() or self._is_fid_refscan():
             raise UnsupportedDatasetType(f"an acquisition affine for {self.path}, which is not a raw acquisition,")
         dimension = int(self._parameter_value("ACQ_dim", 0))
         descriptors = np.atleast_1d(np.asarray(self._parameter_value("ACQ_dim_desc", []))).astype(str)
@@ -2047,7 +2062,7 @@ class Dataset:
         API: EPI and non-Cartesian raw data require acquisition-specific
         handling.
         """
-        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid():
+        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid() or self._is_fid_refscan():
             raise UnsupportedDatasetType(f"k-space conversion is not available for {self.type} datasets")
         return self._schema.to_kspace(bart=bart)
 
@@ -2059,7 +2074,7 @@ class Dataset:
         when phase lines, objects, and other supported acquisition dimensions
         must be put into k-space order.
         """
-        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid():
+        if self.type not in {"fid", "rawdata"} or self._is_topspin_fid() or self._is_fid_refscan():
             raise UnsupportedDatasetType(f"raw acquisition data is not available for {self.type} datasets")
         return self._schema.raw()
 
