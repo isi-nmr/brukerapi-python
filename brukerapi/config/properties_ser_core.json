@@ -1,0 +1,27 @@
+{
+  "numpy_dtype": [
+    {
+      "cmd": "@topspin_numpy_dtype",
+      "conditions": []
+    }
+  ],
+  "shape_storage": [
+    {
+      "cmd": "(@topspin_block_words,) + @topspin_outer_shape",
+      "conditions": [],
+      "comment": "spec 3.2: each 1D FID starts at a 1024-byte boundary followed by acqu2s/acqu3s/acqu4s TD indirect dimensions"
+    }
+  ],
+  "shape_final": [
+    {
+      "cmd": "(int(#TD) // 2 if @topspin_is_quadrature else int(#TD),) + @topspin_outer_shape",
+      "conditions": []
+    }
+  ],
+  "dim_type": [
+    {
+      "cmd": "['sample'] + [f'indirect_{i + 1}' for i in range(len(@topspin_outer_shape))]",
+      "conditions": []
+    }
+  ]
+}
