@@ -180,9 +180,9 @@ ParaVision 2.x–3.x datasets that lack ``visu_pars`` (using ``reco`` and/or
 **experimental** basis.
 
 Supported primary binaries are ``fid``, ``ser`` (TopSpin and PV360 ``pv2tsdata`` exports),
-``fid_proc.64``, ``fid_refscan.64``, ``2dseq``, ``traj``, ``rawdata.jobN``, and
-named jobs declared by ``ACQ_jobs`` (for example, ``rawdata.Navigator`` or
-``rawdata.echoNavigator``). Known ``fid.spiral``, ``fid.navFid``, and
+``fid_proc.64``, ``fid_refscan.64``, ``2dseq``, ``traj``, ``trajDC``, ``b0``, and ``rawdata.jobN``. The reader
+also supports named jobs declared by ``ACQ_jobs``, such as
+``rawdata.Navigator`` and ``rawdata.echoNavigator``. Known ``fid.spiral``, ``fid.navFid``, and
 ``fid.orig`` files are exposed as auxiliary subdatasets of their parent ``fid``;
 they are not accepted as standalone primary datasets.
 
