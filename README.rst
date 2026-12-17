@@ -196,7 +196,8 @@ Spectroscopy files serve distinct roles across ParaVision and TopSpin workflows:
   is present without ``acqp``.
 * ``pdata/<procno>/fid_proc.64`` and ``fid_refscan.64`` (PV360 3.0+ PROCNO):
   channel-combined, processed 64-bit float spectroscopy FIDs and reference scans
-  with group delay removed and no 1 kB block padding.
+  with no 1 kB block padding; they retain the digital-filter group delay
+  recorded in ``ACQ_RxFilterInfo[0].groupDelay`` (or non-negative ``GRPDLY``).
 * ``pv2tsdata/<procno>/`` (``ser`` or ``fid`` with ``acqus``/``acqu2s``/``acqu3s``):
   self-contained TopSpin exports (including PV360 3.0+ *Export To TopSpin*),
   governed by ``DTYPA`` (``0`` = int32, ``1`` = float32, ``2`` = float64),

@@ -52,8 +52,9 @@ different processing stages (see ``FILE_FORMAT.md`` sections 3.1, 3.2, 3.5, and
 * ``pdata/<procno>/fid_proc.64`` and ``pdata/<procno>/fid_refscan.64`` (PV360
   3.0+ PROCNO): 64-bit IEEE float complex spectroscopy FIDs and water/reference
   scans produced by ParaVision's reconstruction pipeline (channel-combined,
-  averaged, corrected for eddy-current/frequency drift and group delay, with no
-  1024-byte zero-padding).
+  averaged, corrected for eddy-current/frequency drift, with no 1024-byte
+  zero-padding; they retain the digital-filter group delay recorded in
+  ``ACQ_RxFilterInfo[0].groupDelay`` or non-negative ``GRPDLY``).
 * ``pv2tsdata/<procno>/`` (``ser`` or ``fid``) and TopSpin exports: serial or 1D
   FIDs governed by ``acqus`` (and ``acqu2s``/``acqu3s``/``acqu4s`` for indirect
   dimensions). Each 1D FID is zero-padded to a 1024-byte boundary, with word
