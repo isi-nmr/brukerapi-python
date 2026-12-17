@@ -1095,7 +1095,7 @@ class Schema2dseq(Schema):
 
         # frames -> frame_groups
         data = self._frames_to_framegroups(data, layouts)
-        data = self._apply_disk_slice_order(data)
+        data = self._apply_disk_slice_order(data, layouts)
 
         return self._combine_complex_frames(data, update_metadata="mask" not in layouts)
 
@@ -1106,25 +1106,85 @@ class Schema2dseq(Schema):
                 return axis
         return None
 
-    def _is_disk_reverse_slice_order(self):
+    def _disk_reverse_slice_order_flags(self):
+        if hasattr(self._dataset, "_disk_reverse_slice_order_flags"):
+            return self._dataset._disk_reverse_slice_order_flags()
         value = self._dataset._parameter_value("VisuCoreDiskSliceOrder")
         if value is None:
-            return False
+            return np.zeros(0, dtype=bool)
         values = np.atleast_1d(value).reshape(-1)
-        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+        return np.array([str(entry).strip().lower() == "disk_reverse_slice_order" for entry in values], dtype=bool)
 
-    def _apply_disk_slice_order(self, data):
-        if not self._is_disk_reverse_slice_order():
+    def _is_disk_reverse_slice_order(self):
+        return bool(self._disk_reverse_slice_order_flags().any())
+
+    def _disk_slice_order_permutation(self, slice_count):
+        if hasattr(self._dataset, "_disk_slice_order_permutation"):
+            return self._dataset._disk_slice_order_permutation(slice_count)
+        if slice_count <= 1 or not self._is_disk_reverse_slice_order():
+            return None
+        return np.arange(slice_count - 1, -1, -1, dtype=int)
+
+    def _non_slice_fg_disk_order_status(self, fg_shape, encoded_dim, fg_slice_rel, *, frame_index=None, warn=False):
+        """Return ``(status, frame_mask)`` for non-slice-FG ``VisuCoreDiskSliceOrder`` variation."""
+        if not hasattr(self._dataset, "_non_slice_fg_disk_order_info"):
+            return "none", None
+        status, full_mask = self._dataset._non_slice_fg_disk_order_info(
+            encoded_dim=encoded_dim,
+            fg_slice_rel=fg_slice_rel,
+            warn=warn,
+        )
+        if status != "consistent" or full_mask is None:
+            return status, None
+        if frame_index is not None:
+            frame_mask = self._dataset._disk_reverse_frame_flags(
+                fg_shape,
+                encoded_dim=encoded_dim,
+                fg_slice_rel=fg_slice_rel,
+                frame_index=frame_index,
+            )
+            return "consistent", frame_mask
+        return "consistent", full_mask
+
+    def _apply_disk_slice_order(self, data, layouts=None):
+        if layouts and layouts.get("ra_disk_slice_mapped"):
+            return data
+        flags = self._disk_reverse_slice_order_flags()
+        if flags.size == 0 or not flags.any():
             return data
 
-        if getattr(self._dataset, "encoded_dim", None) == 3:
+        encoded_dim = getattr(self._dataset, "encoded_dim", None)
+        if encoded_dim == 3:
             # Spec 1.3 / 7.2: a 3-D VisuCore volume stores slices in its third
             # encoded dimension. Check this before FG_SLICE because multi-package
             # 3-D datasets (e.g. OrthoReformating) also use FG_SLICE to index
             # separate 3-D volumes.
             axis = 2
-        else:
-            axis = self._frame_group_axis("FG_SLICE")
+            if axis >= data.ndim:
+                warnings.warn(
+                    f"VisuCoreDiskSliceOrder requests reversed slices but no slice axis is identifiable for {getattr(self._dataset, 'path', '<unknown>')}; leaving order unchanged",
+                    RuntimeWarning,
+                    stacklevel=2,
+                )
+                return data
+            if flags.size == 1 or flags.all() or data.ndim == 3 or not hasattr(self._dataset, "_disk_reverse_frame_flags"):
+                return np.flip(data, axis=axis)
+            fg_shape = data.shape[3:]
+            frame_index = layouts.get("frame_index") if layouts else None
+            mask = self._dataset._disk_reverse_frame_flags(fg_shape, encoded_dim=3, frame_index=frame_index)
+            if mask is None:
+                return np.flip(data, axis=axis) if flags[0] else data
+            if not mask.any():
+                return data
+            if mask.all():
+                return np.flip(data, axis=axis)
+            out = np.array(data)
+            for idx in np.ndindex(fg_shape):
+                if mask[idx]:
+                    out[(slice(None), slice(None), slice(None), *idx)] = out[(slice(None), slice(None), slice(None, None, -1), *idx)]
+            return out
+
+        axis = self._frame_group_axis("FG_SLICE")
         if axis is None or axis >= data.ndim:
             warnings.warn(
                 f"VisuCoreDiskSliceOrder requests reversed slices but no slice axis is identifiable for {getattr(self._dataset, 'path', '<unknown>')}; leaving order unchanged",
@@ -1132,7 +1192,45 @@ class Schema2dseq(Schema):
                 stacklevel=2,
             )
             return data
-        return np.flip(data, axis=axis)
+
+        if encoded_dim is not None and axis >= encoded_dim:
+            fg_shape = data.shape[encoded_dim:]
+            fg_slice_rel = axis - encoded_dim
+            frame_index = layouts.get("frame_index") if layouts else None
+            status, frame_mask = self._non_slice_fg_disk_order_status(
+                fg_shape,
+                encoded_dim,
+                fg_slice_rel,
+                frame_index=frame_index,
+                warn=not (layouts and layouts.get("is_serialize")),
+            )
+            if status == "inconsistent":
+                return data
+            if status == "consistent" and frame_mask is not None:
+                slice_count = data.shape[axis]
+                packages = self._dataset._valid_packages_for_slice_count(slice_count)
+                other_axes = [ax for ax in range(len(fg_shape)) if ax != fg_slice_rel]
+                out = np.array(data)
+                for other_idx in np.ndindex(tuple(fg_shape[ax] for ax in other_axes)):
+                    fg_sel = [slice(None)] * len(fg_shape)
+                    for ax, val in zip(other_axes, other_idx):
+                        fg_sel[ax] = val
+                    slice_flags = frame_mask[tuple(fg_sel)]
+                    perm = np.arange(slice_count, dtype=int)
+                    changed = False
+                    for first, count in packages:
+                        if count > 1 and slice_flags[first]:
+                            perm[first : first + count] = perm[first : first + count][::-1]
+                            changed = True
+                    if changed:
+                        full_sel = (slice(None),) * encoded_dim + tuple(fg_sel)
+                        out[full_sel] = np.take(out[full_sel], perm, axis=encoded_dim)
+                return out
+
+        perm = self._disk_slice_order_permutation(data.shape[axis])
+        if perm is None:
+            return data
+        return np.take(data, perm, axis=axis)
 
     def _complex_frame_axis(self, shape):
         if not self._dataset._state.get("combine_complex", True):
@@ -1256,7 +1354,7 @@ class Schema2dseq(Schema):
 
     def serialize(self, data, layout):
         data = self._split_complex_frames(data, layout)
-        data = self._apply_disk_slice_order(data)
+        data = self._apply_disk_slice_order(data, {**layout, "is_serialize": True})
         data = self._framegroups_to_frames(data, layout)
         data = self._scale_frames(data, layout, "BW")
         return self._apply_core_transposition(data, layout, inverse=True)
@@ -1275,34 +1373,55 @@ class Schema2dseq(Schema):
 
     def _map_ra_disk_slice_order(self, slice_):
         """Map requested logical FG_SLICE indices into disk order when slices are stored reversed."""
-        if not self._is_disk_reverse_slice_order() or getattr(self._dataset, "encoded_dim", None) == 3:
-            return slice_, None
+        encoded_dim = getattr(self._dataset, "encoded_dim", None)
+        if not self._is_disk_reverse_slice_order() or encoded_dim == 3:
+            return slice_, None, False
         axis = self._frame_group_axis("FG_SLICE")
         if axis is None or axis >= len(slice_):
-            return slice_, None
+            return slice_, None, False
 
         size = self.layouts["shape_final"][axis]
         sel = slice_[axis]
         mapped = list(slice_)
+
+        if encoded_dim is not None and axis >= encoded_dim:
+            fg_shape = self.layouts["shape_fg"]
+            status, _ = self._non_slice_fg_disk_order_status(fg_shape, encoded_dim, axis - encoded_dim, warn=False)
+            if status == "inconsistent":
+                return slice_, None, False
+            if status == "consistent":
+                mapped[axis] = slice(None)
+                if isinstance(sel, (int, np.integer)):
+                    index = int(sel) + size if sel < 0 else int(sel)
+                    if not 0 <= index < size:
+                        raise IndexError(f"index {sel} is out of bounds for axis {axis} with size {size}")
+                    return tuple(mapped), (axis, [index]), False
+                if isinstance(sel, slice):
+                    logical = list(range(*sel.indices(size)))
+                    return tuple(mapped), (axis, logical), False
+                return slice_, None, False
+
+        perm = self._disk_slice_order_permutation(size)
+        if perm is None:
+            return slice_, None, False
+
         if isinstance(sel, (int, np.integer)):
             index = int(sel) + size if sel < 0 else int(sel)
             if not 0 <= index < size:
                 raise IndexError(f"index {sel} is out of bounds for axis {axis} with size {size}")
-            mapped[axis] = size - 1 - index
-            return tuple(mapped), None
+            mapped[axis] = int(perm[index])
+            return tuple(mapped), None, True
         if isinstance(sel, slice):
-            logical = range(*sel.indices(size))
+            logical = list(range(*sel.indices(size)))
             if not logical:
-                return slice_, None
-            if sel.step in (None, 1):
-                mapped[axis] = slice(size - logical[-1] - 1, size - logical[0], 1)
-                return tuple(mapped), None
-            disk_indices = [size - 1 - idx for idx in logical]
+                return slice_, None, True
+            disk_indices = [int(perm[idx]) for idx in logical]
             dmin, dmax = min(disk_indices), max(disk_indices)
             mapped[axis] = slice(dmin, dmax + 1, 1)
-            base_logical = size - 1 - dmax
-            return tuple(mapped), (axis, [idx - base_logical for idx in logical])
-        return slice_, None
+            relative = [idx - dmin for idx in disk_indices]
+            post = None if relative == list(range(dmax - dmin + 1)) else (axis, relative)
+            return tuple(mapped), post, True
+        return slice_, None, False
 
     def ra(self, slice_):
         """
@@ -1312,8 +1431,10 @@ class Schema2dseq(Schema):
         :return: Selected subset of the data.
         :rtype: np.ndarray
         """
-        disk_slice, post_fg_select = self._map_ra_disk_slice_order(slice_)
+        disk_slice, post_fg_select, ra_mapped = self._map_ra_disk_slice_order(slice_)
         layouts, layouts_ra = self._get_ra_layouts(disk_slice)
+        if ra_mapped:
+            layouts_ra["ra_disk_slice_mapped"] = True
 
         array_ra = np.zeros(layouts_ra["shape_storage"], dtype=self._dataset.numpy_dtype)
 
