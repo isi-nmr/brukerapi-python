@@ -52,8 +52,9 @@ different processing stages (see ``FILE_FORMAT.md`` sections 3.1, 3.2, 3.5, and
 * ``pdata/<procno>/fid_proc.64`` and ``pdata/<procno>/fid_refscan.64`` (PV360
   3.0+ PROCNO): 64-bit IEEE float complex spectroscopy FIDs and water/reference
   scans produced by ParaVision's reconstruction pipeline (channel-combined,
-  averaged, corrected for eddy-current/frequency drift and group delay, with no
-  1024-byte zero-padding).
+  averaged, corrected for eddy-current/frequency drift, with no 1024-byte
+  zero-padding; they retain the digital-filter group delay recorded in
+  ``ACQ_RxFilterInfo[0].groupDelay`` or non-negative ``GRPDLY``).
 * ``pv2tsdata/<procno>/`` (``ser`` or ``fid``) and TopSpin exports: serial or 1D
   FIDs governed by ``acqus`` (and ``acqu2s``/``acqu3s``/``acqu4s`` for indirect
   dimensions). Each 1D FID is zero-padded to a 1024-byte boundary, with word
@@ -62,6 +63,17 @@ different processing stages (see ``FILE_FORMAT.md`` sections 3.1, 3.2, 3.5, and
   and optional ``2**NC`` scaling applied to integer payloads (disable with
   ``scale=False``). Note that ParaVision ``acqp``/``method`` files are not
   copied into ``pv2tsdata/<procno>/``.
+
+Note on reconstruction-generated ``fid`` files: on PV6/PV7 job-based
+spectroscopy/CSI (where ``fid`` coexists with ``rawdata.job0``) and PV360
+1.0–2.x spectroscopy/CSI, the EXPNO ``fid`` is channel-combined
+(``channels == 1``, so ``.raw`` exposes one combined channel rather than
+``PVM_EncNReceivers``; uncombined per-receiver scans live in ``rawdata.job0``).
+On PV360 1.1 CSI where ``pdata/1/reco`` omits ``FILECAST0``, ``fid`` stores
+64-bit IEEE floats. For spatially reconstructed job-based and PV360 CSI ``fid``
+files, ``dim_type`` retains ``k_space_encode_step_*`` labels for compatibility,
+while ``to_kspace()`` / ``.kspace`` raises ``UnsupportedDatasetType`` because
+the spatial axes have already been Fourier-transformed.
 
 Acquisition schemes
 -------------------

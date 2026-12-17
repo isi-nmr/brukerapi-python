@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 
-from .exceptions import ConditionNotMet, InvalidDataset, MissingProperty, UnknownAcqSchemeException
+from .exceptions import ConditionNotMet, InvalidDataset, MissingProperty, UnknownAcqSchemeException, UnsupportedDatasetType
 from .paths import read_array
 
 config_paths = {"core": Path(__file__).parents[0] / "config", "custom": Path(__file__).parents[0] / "config"}
@@ -306,8 +306,33 @@ class SchemaFid(Schema):
             (0, 2, 1),
         )
 
+    def _is_spatially_reconstructed_csi(self):
+        """Return whether a CSI ``fid`` was written after spatial FT (spec 3.1/10.2)."""
+        if getattr(self._dataset, "scheme_id", None) != "CSI":
+            return False
+        pv_version = str(getattr(self._dataset, "pv_version", "") or "")
+        if pv_version.split(".", maxsplit=1)[0] == "360":
+            return True
+        jobs_size = self._dataset._parameter_value("ACQ_jobs_size")
+        try:
+            has_jobs = jobs_size is not None and int(jobs_size) >= 1
+        except (TypeError, ValueError):
+            has_jobs = False
+        if has_jobs and (self._dataset.path.parent / "rawdata.job0").is_file():
+            return True
+        if "RecoStageNodes" in self._dataset:
+            nodes = str(self._dataset["RecoStageNodes"].val_str)
+            if "FSINK0" in nodes and ("direction=1" in nodes or "direction=2" in nodes):
+                return True
+        return False
+
     def to_kspace(self, data=None, *, bart=False):
         """Return the decoded FID k-space, optionally in BART's layout."""
+        if self._is_spatially_reconstructed_csi():
+            raise UnsupportedDatasetType(
+                f"k-space conversion is not available for spatially reconstructed CSI fid {self._dataset.path}; "
+                "spatial axes are already Fourier-transformed (use rawdata.job0 for raw spatial k-space)"
+            )
         if data is None:
             data = self._dataset.data
         if not bart:
