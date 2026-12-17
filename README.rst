@@ -196,7 +196,11 @@ Spectroscopy files serve distinct roles across ParaVision and TopSpin workflows:
   is present without ``acqp``.
 * ``fid.refscan`` (pre-PV360 3.0 EXPNO): channel-combined 32-bit signed integer
   spectroscopy reference scan with no 1 kB block padding (predecessor of
-  ``pdata/<procno>/fid_refscan.64``).
+  ``pdata/<procno>/fid_refscan.64``); retains the digital-filter group delay
+  recorded in ``ACQ_RxFilterInfo[0].groupDelay`` or non-negative ``GRPDLY`` /
+  ``PVM_DigShift``. Exposed with ``type == "fid"`` and ``subtype == "refscan"``
+  (without ``channels``, ``scheme_id``, ``.raw``, or ``.to_kspace()``); select
+  raw FIDs with ``type == "fid" and subtype == ""``.
 * ``pdata/<procno>/fid_proc.64`` and ``fid_refscan.64`` (PV360 3.0+ PROCNO):
   channel-combined, processed 64-bit float spectroscopy FIDs and reference scans
   with group delay removed and no 1 kB block padding.

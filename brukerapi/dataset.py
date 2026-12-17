@@ -492,6 +492,12 @@ class Dataset:
         """Return whether this dataset is a pre-PV360 3.0 EXPNO ``fid.refscan`` (spec 3.5)."""
         return self.type == "fid" and self.subtype == "refscan"
 
+    def _dataset_type_label(self):
+        """Return a human-readable dataset type name including subtype when set."""
+        if self._is_topspin_fid():
+            return "TopSpin fid"
+        return f"{self.type}.{self.subtype}" if self.subtype else self.type
+
     def _default_state_key(self):
         return "ser" if self.type == "ser" or self._is_topspin_fid() else self.type
 
@@ -2063,7 +2069,7 @@ class Dataset:
         handling.
         """
         if self.type not in {"fid", "rawdata"} or self._is_topspin_fid() or self._is_fid_refscan():
-            raise UnsupportedDatasetType(f"k-space conversion is not available for {self.type} datasets")
+            raise UnsupportedDatasetType(f"k-space conversion is not available for {self._dataset_type_label()} datasets")
         return self._schema.to_kspace(bart=bart)
 
     @property
@@ -2075,7 +2081,7 @@ class Dataset:
         must be put into k-space order.
         """
         if self.type not in {"fid", "rawdata"} or self._is_topspin_fid() or self._is_fid_refscan():
-            raise UnsupportedDatasetType(f"raw acquisition data is not available for {self.type} datasets")
+            raise UnsupportedDatasetType(f"raw acquisition data is not available for {self._dataset_type_label()} datasets")
         return self._schema.raw()
 
     @property

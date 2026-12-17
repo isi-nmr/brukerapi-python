@@ -353,7 +353,12 @@ def test_experiment_and_study_discover_fid_refscan_with_distinct_id(tmp_path):
 
     study = Study(study_dir)
     assert {ds.path.name for ds in study.get_dataset_list_rec()} == {"fid", "fid.refscan"}
+    assert [ds.path.name for ds in study.get_dataset_list_rec() if ds.type == "fid" and ds.subtype == ""] == ["fid"]
     assert study.get_dataset("9").path.name == "fid"
     report = study.to_dict(props=["type", "subtype"])
     assert len(report) == 2
     assert set(report) == {"FID_9_mrs_1", "FID_REFSCAN_9_mrs_1"}
+
+    filtered = Study(study_dir)
+    filtered.query(["@type=='fid'", "@subtype==''"])
+    assert [ds.path.name for ds in filtered.get_dataset_list_rec()] == ["fid"]

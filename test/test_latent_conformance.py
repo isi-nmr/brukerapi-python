@@ -394,11 +394,11 @@ def test_expno_fid_refscan_is_interleaved_int32(tmp_path, bytorda):
     assert np.isclose(dataset.sw_hz, 3333.33333333333)
     assert dataset.id.startswith("FID_REFSCAN_7_")
 
-    with pytest.raises(UnsupportedDatasetType):
+    with pytest.raises(UnsupportedDatasetType, match=r"fid\.refscan"):
         _ = dataset.raw
-    with pytest.raises(UnsupportedDatasetType):
+    with pytest.raises(UnsupportedDatasetType, match=r"fid\.refscan"):
         dataset.to_kspace()
-    with pytest.raises(UnsupportedDatasetType):
+    with pytest.raises(UnsupportedDatasetType, match=r"fid\.refscan"):
         dataset.acquisition_affines()
 
     roundtrip = tmp_path / "roundtrip" / "fid.refscan"
