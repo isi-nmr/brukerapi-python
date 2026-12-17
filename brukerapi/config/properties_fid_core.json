@@ -299,7 +299,7 @@
           "@path.is_file()",
           "file_size(@path) == int(#ACQ_jobs.nested[0][0]) * int(@block_count) * 8"
         ],
-        "comment": "spec 3.3/3.5: PV360 1.x spectroscopy/CSI reconstruction writes 64-bit IEEE float channel-combined fid directly from RecoAddFilter without an int32 cast (predecessor of PV360 3.0+ fid_proc.64)"
+        "comment": "spec 3.1/3.3/10.2: PV360 1.1 CSI reconstruction omits FILECAST0 after RecoAddFilter/RecoTeeFilter and writes 64-bit IEEE float channel-combined fid (predecessor of PV360 3.0+ fid_proc.64, spec 3.5)"
     },
     {
         "cmd": "np.dtype('i4').newbyteorder('<')",
@@ -341,7 +341,7 @@
         "@pv_version.split('.')[0]=='360'",
         "@scheme_id in ['SPECTROSCOPY', 'CSI']"
       ],
-      "comment": "spec 3.3/3.5: PV360 spectroscopy/CSI fid is channel-combined by the reconstruction pipeline while uncombined receiver data lives in rawdata.job0"
+      "comment": "spec 3.1/3.3/10.2: PV360 1.0-2.x spectroscopy/CSI reconstruction writes a channel-combined fid alongside uncombined rawdata.job0"
     },
     {
       "cmd": "1",

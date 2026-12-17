@@ -228,8 +228,8 @@ def test_pv6_continuous_channel_combined_and_uncombined_spectroscopy_fid(tmp_pat
 
 @pytest.mark.parametrize("bytorda", ["little", "big"])
 def test_pv360_float64_csi_fid_loads_with_exact_values_and_roundtrips(tmp_path, bytorda):
-    """Spec 3.3/3.5: PV360 1.1 CSI reconstruction writes 64-bit IEEE float
-    channel-combined fid directly from RecoAddFilter without an int32 cast."""
+    """Spec 3.1/3.3/10.2: PV360 1.1 CSI reconstruction omits FILECAST0 and writes
+    64-bit IEEE float channel-combined fid via RecoTeeFilter/RecoFileSink."""
     points, sx, sy, objects, reps, receivers = 16, 4, 3, 1, 2, 2
     blocks = sx * sy * objects * reps
     endian = "<" if bytorda == "little" else ">"
