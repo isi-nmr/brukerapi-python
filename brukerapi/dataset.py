@@ -990,11 +990,11 @@ class Dataset:
             inner.append(("FG_MOVIE", n_movie))
             rem //= n_movie
 
-        if rem > 1:
-            if inner and not any(name == "FG_CYCLE" for name, _ in outer):
-                inner.append(("FG_CYCLE", rem))
-            else:
-                inner.append(("frame", rem))
+        if rem > 1 or (encoded_dim == 2 and nslices and nslices > 1 and not any(name == "FG_SLICE" for name, _ in inner)):
+            # Unexplained or inconsistent frame count (e.g. cardiac cine or
+            # method-specific loops absent from ACQP). Do not guess whether an
+            # unknown factor sits inner or outer to FG_SLICE, or slices will mix.
+            return (n_frames,), ["frame"]
 
         axes = inner + list(reversed(outer))
         if not axes:
@@ -1825,6 +1825,72 @@ class Dataset:
             return [(0, slice_count)]
         return packages
 
+    def _resolve_fg_slice_rel(self, encoded_dim=None):
+        """Relative axis index of ``FG_SLICE`` within ``shape_fg``, or None."""
+        if encoded_dim is None:
+            encoded_dim = int(getattr(self, "encoded_dim", 2))
+        shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
+        dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
+        if not shape_fg or "FG_SLICE" not in dim_type:
+            return None
+        rel = dim_type.index("FG_SLICE") - encoded_dim
+        return rel if 0 <= rel < len(shape_fg) else None
+
+    def _non_slice_fg_disk_order_info(self, *, encoded_dim=None, fg_slice_rel=None, warn=False):
+        """Classify non-slice-FG variation of ``VisuCoreDiskSliceOrder`` for 2-D datasets.
+
+        Returns ``(status, full_mask)`` where ``status`` is:
+        - ``"none"``: ``VisuCoreDiskSliceOrder`` does not vary across any non-slice FG.
+        - ``"consistent"``: varies across non-slice FG(s) and ``VisuCorePosition`` also
+          varies along every such FG, so per-frame slice reversal keeps data and geometry aligned.
+        - ``"inconsistent"``: varies across non-slice FG(s) while ``VisuCorePosition`` does
+          not, so flipping only a subset of frames would break agreement with ``affine``.
+        """
+        if encoded_dim is None:
+            encoded_dim = int(getattr(self, "encoded_dim", 2))
+        if encoded_dim >= 3:
+            return "none", None
+        flags = self._disk_reverse_slice_order_flags()
+        if flags.size <= 1 or flags.all() or not flags.any():
+            return "none", None
+        full_fg = tuple(getattr(self, "shape_fg", ()) or ())
+        if len(full_fg) <= 1:
+            return "none", None
+        if fg_slice_rel is None:
+            fg_slice_rel = self._resolve_fg_slice_rel(encoded_dim)
+        if fg_slice_rel is None or not (0 <= fg_slice_rel < len(full_fg)):
+            return "none", None
+
+        full_mask = self._disk_reverse_frame_flags(full_fg, encoded_dim=encoded_dim, fg_slice_rel=fg_slice_rel)
+        if full_mask is None:
+            return "none", None
+        other_axes = [ax for ax in range(len(full_fg)) if ax != fg_slice_rel]
+        varying_other_axes = [ax for ax in other_axes if not np.all(full_mask == np.take(full_mask, [0], axis=ax))]
+        if not varying_other_axes:
+            return "none", None
+
+        raw_pos = self._parameter_value("VisuCorePosition")
+        n_frames = int(np.prod(full_fg, dtype=int))
+        positions_vary = False
+        if raw_pos is not None:
+            pos = np.atleast_2d(np.asarray(raw_pos, dtype=float))
+            if pos.ndim == 2 and pos.shape == (n_frames, 3):
+                pos_fg = pos.reshape((*full_fg, 3), order="F")
+                positions_vary = all(not np.allclose(pos_fg, np.take(pos_fg, [0], axis=ax)) for ax in varying_other_axes)
+
+        if positions_vary:
+            return "consistent", full_mask
+
+        if warn and not getattr(self, "_warned_inconsistent_disk_slice_order", False):
+            path = getattr(self, "path", "<unknown>")
+            warnings.warn(
+                f"VisuCoreDiskSliceOrder varies across a non-slice frame group while VisuCorePosition does not for {path}; leaving stored slice order unchanged",
+                RuntimeWarning,
+                stacklevel=3,
+            )
+            self._warned_inconsistent_disk_slice_order = True
+        return "inconsistent", None
+
     def _disk_reverse_flags_for_packages(self, packages):
         """Resolve per-package reverse booleans from ``VisuCoreDiskSliceOrder`` (spec 7.3/7.4/7.10)."""
         flags = self._disk_reverse_slice_order_flags()
@@ -1841,7 +1907,9 @@ class Dataset:
             window = flags[dep_offset : dep_offset + fg_len] if flags.size >= dep_offset + fg_len else flags
             if str(group_name).upper() == "FG_SLICE":
                 return [bool(window[first]) if 0 <= first < window.size else False for first, _ in packages]
-            return [bool(window[0]) if window.size else False] * n_packs
+            if window.size and window.all():
+                return [True] * n_packs
+            return [False] * n_packs
 
         if flags.size == n_packs:
             return [bool(flags[index]) for index in range(n_packs)]
@@ -1849,16 +1917,16 @@ class Dataset:
             return [bool(flags[first]) if 0 <= first < flags.size else False for first, _ in packages]
 
         shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
-        dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
-        encoded_dim = int(getattr(self, "encoded_dim", 2))
-        if shape_fg and flags.size == int(np.prod(shape_fg)) and "FG_SLICE" in dim_type:
-            fg_slice_rel = dim_type.index("FG_SLICE") - encoded_dim
-            if 0 <= fg_slice_rel < len(shape_fg) and shape_fg[fg_slice_rel] == total_slices:
-                flags_fg = flags.reshape(shape_fg, order="F")
-                selector = [0] * len(shape_fg)
-                selector[fg_slice_rel] = slice(None)
-                slice_flags = flags_fg[tuple(selector)]
-                return [bool(slice_flags[first]) for first, _ in packages]
+        fg_slice_rel = self._resolve_fg_slice_rel()
+        if shape_fg and fg_slice_rel is not None and flags.size == int(np.prod(shape_fg)) and shape_fg[fg_slice_rel] == total_slices:
+            flags_fg = flags.reshape(shape_fg, order="F")
+            other_axes = [ax for ax in range(len(shape_fg)) if ax != fg_slice_rel]
+            if any(not np.all(flags_fg == np.take(flags_fg, [0], axis=ax)) for ax in other_axes):
+                return [False] * n_packs
+            selector = [0] * len(shape_fg)
+            selector[fg_slice_rel] = slice(None)
+            slice_flags = flags_fg[tuple(selector)]
+            return [bool(slice_flags[first]) for first, _ in packages]
 
         return [bool(flags[min(index, flags.size - 1)]) for index in range(n_packs)]
 
@@ -1946,6 +2014,24 @@ class Dataset:
             raise UnsupportedDatasetType(f"an image affine for {self.path}, whose frames carry no 3x3 orientation and 3-vector position (spec 7.2),")
         return position, orientation
 
+    def _slice_axis_geometry(self, position, orientation):
+        """Reduce per-frame 2-D geometry arrays to one entry per ``FG_SLICE`` index."""
+        if int(self._parameter_value("VisuCoreDim", 2)) >= 3:
+            return position, orientation
+        shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
+        if len(shape_fg) <= 1:
+            return position, orientation
+        fg_slice_rel = self._resolve_fg_slice_rel()
+        if fg_slice_rel is None:
+            return position, orientation
+        n_frames = int(np.prod(shape_fg, dtype=int))
+        sel = tuple(slice(None) if ax == fg_slice_rel else 0 for ax in range(len(shape_fg)))
+        if position.shape[0] == n_frames:
+            position = position.reshape((*shape_fg, 3), order="F")[sel]
+        if orientation.shape[0] == n_frames:
+            orientation = orientation.reshape((*shape_fg, 9), order="F")[sel]
+        return position, orientation
+
     def _frame_geometry(self):
         """Per-frame ``(position, orientation)`` in the order the data array is in.
 
@@ -1959,6 +2045,39 @@ class Dataset:
         position, orientation = self._raw_visu_geometry()
 
         if int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1 and self._is_disk_reverse_slice_order():
+            status, full_mask = self._non_slice_fg_disk_order_info(warn=True)
+            if status == "inconsistent":
+                return position, orientation
+            if status == "consistent" and full_mask is not None:
+                shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
+                fg_slice_rel = self._resolve_fg_slice_rel()
+                if shape_fg and fg_slice_rel is not None and position.shape[0] == int(np.prod(shape_fg, dtype=int)):
+                    slice_count = shape_fg[fg_slice_rel]
+                    packages = self._valid_packages_for_slice_count(slice_count)
+                    other_axes = [ax for ax in range(len(shape_fg)) if ax != fg_slice_rel]
+                    pos_fg = position.reshape((*shape_fg, 3), order="F").copy()
+                    ori_fg = orientation.reshape((*shape_fg, 9), order="F").copy() if orientation.shape[0] == position.shape[0] else None
+                    for other_idx in np.ndindex(tuple(shape_fg[ax] for ax in other_axes)):
+                        fg_sel = [slice(None)] * len(shape_fg)
+                        for ax, val in zip(other_axes, other_idx):
+                            fg_sel[ax] = val
+                        slice_flags = full_mask[tuple(fg_sel)]
+                        perm = np.arange(slice_count, dtype=int)
+                        changed = False
+                        for first, count in packages:
+                            if count > 1 and slice_flags[first]:
+                                perm[first : first + count] = perm[first : first + count][::-1]
+                                changed = True
+                        if changed:
+                            sel = tuple(fg_sel)
+                            pos_fg[sel] = pos_fg[sel][perm]
+                            if ori_fg is not None:
+                                ori_fg[sel] = ori_fg[sel][perm]
+                    position = pos_fg.reshape((-1, 3), order="F")
+                    if ori_fg is not None:
+                        orientation = ori_fg.reshape((-1, 9), order="F")
+                return position, orientation
+
             packages = self.slice_packages_index()
             total_slices = sum(count for _, count in packages)
             perm = self._disk_slice_order_permutation(total_slices, packages=packages)
@@ -1969,16 +2088,13 @@ class Dataset:
                         orientation = orientation[perm]
                 else:
                     shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
-                    dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
-                    encoded_dim = int(getattr(self, "encoded_dim", 2))
-                    if shape_fg and position.shape[0] == int(np.prod(shape_fg)) and "FG_SLICE" in dim_type:
-                        fg_slice_rel = dim_type.index("FG_SLICE") - encoded_dim
-                        if 0 <= fg_slice_rel < len(shape_fg) and shape_fg[fg_slice_rel] == total_slices:
-                            pos_fg = np.take(position.reshape((*shape_fg, 3), order="F"), perm, axis=fg_slice_rel)
-                            position = pos_fg.reshape((-1, 3), order="F")
-                            if orientation.shape[0] == position.shape[0]:
-                                ori_fg = np.take(orientation.reshape((*shape_fg, 9), order="F"), perm, axis=fg_slice_rel)
-                                orientation = ori_fg.reshape((-1, 9), order="F")
+                    fg_slice_rel = self._resolve_fg_slice_rel()
+                    if shape_fg and fg_slice_rel is not None and position.shape[0] == int(np.prod(shape_fg, dtype=int)) and shape_fg[fg_slice_rel] == total_slices:
+                        pos_fg = np.take(position.reshape((*shape_fg, 3), order="F"), perm, axis=fg_slice_rel)
+                        position = pos_fg.reshape((-1, 3), order="F")
+                        if orientation.shape[0] == position.shape[0]:
+                            ori_fg = np.take(orientation.reshape((*shape_fg, 9), order="F"), perm, axis=fg_slice_rel)
+                            orientation = ori_fg.reshape((-1, 9), order="F")
                     else:
                         fallback_perm = self._disk_slice_order_permutation(position.shape[0], packages=[(0, position.shape[0])])
                         if fallback_perm is not None:
@@ -2210,6 +2326,7 @@ class Dataset:
             return [(0, int(frame_count))]
 
         position, orientation = self._raw_visu_geometry()
+        position, orientation = self._slice_axis_geometry(position, orientation)
         count = position.shape[0]
         if orientation.shape[0] < count:
             return [(0, count)]
@@ -2244,6 +2361,7 @@ class Dataset:
         size = np.atleast_1d(np.asarray(self._parameter_value("VisuCoreSize"), dtype=float))
         extent = np.atleast_1d(np.asarray(self._parameter_value("VisuCoreExtent"), dtype=float))
         position, orientation = self._frame_geometry()
+        position, orientation = self._slice_axis_geometry(position, orientation)
 
         first, count = self.slice_packages_index()[package]
         rotation = orientation[first if orientation.shape[0] > first else 0].reshape(3, 3).T

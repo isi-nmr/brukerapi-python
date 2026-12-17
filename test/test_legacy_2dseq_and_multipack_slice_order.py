@@ -7,6 +7,8 @@ Covers FILE_FORMAT.md §§1.3, 5.2, 5.4, 6.9, 6.11, 7.2, 7.3, 7.4, 7.10, 8, 12, 
 - Per-package 2D disk_reverse_slice_order and array-valued VisuCoreDiskSliceOrder.
 """
 
+import warnings
+
 import numpy as np
 import pytest
 
@@ -313,6 +315,96 @@ def test_legacy_2d_complex_image_factors_fg_complex_and_combines_cleanly(tmp_pat
         assert np.allclose(combined.data[:, :, s], expected)
     restored = combined._schema.serialize(combined.data, combined._schema.layouts).astype("<i2")
     assert np.array_equal(restored, stored)
+
+
+def test_legacy_2d_unexplained_remainder_stays_flat_and_does_not_mix_slices(tmp_path):
+    """Mirrors IgFLASH cine (Zenodo 4048253 expno 5) without visu_pars: NI=32, NSLICES=4, NR=1, movie=1.
+
+    The 8 cardiac-movie frames sit inner to the 4 slices; guessing FG_SLICE x FG_CYCLE mixes slices.
+    Unexplained remainder must stay on a flat 'frame' axis so frame order is preserved verbatim.
+    """
+    nx, ny, n_movie, nslices = 2, 2, 8, 4
+    n_frames = n_movie * nslices
+    raw = np.zeros((nx, ny, n_frames), dtype="<i2")
+    for slc in range(nslices):
+        for mov in range(n_movie):
+            raw[:, :, slc * n_movie + mov] = slc * 100 + mov
+
+    path = _write_legacy_2dseq(
+        tmp_path / "cine",
+        acqp={
+            "ACQ_sw_version": ["<PV 6.0.1>"],
+            "ACQ_dim": 2,
+            "NSLICES": nslices,
+            "NI": n_frames,
+            "NR": 1,
+            "ACQ_n_echo_images": 1,
+            "ACQ_n_movie_frames": 1,
+        },
+        reco={
+            "RECO_size": np.array([nx, ny]),
+            "RECO_wordtype": "_16BIT_SGN_INT",
+            "RECO_byte_order": "littleEndian",
+            "RECO_transposition": np.zeros(n_frames, dtype=int),
+            "RECO_map_slope": np.ones(n_frames),
+            "RECO_map_offset": np.zeros(n_frames),
+            "RECO_image_type": "MAGNITUDE_IMAGE",
+        },
+        d3proc={"DATTYPE": "ip_short", "IM_SIX": nx, "IM_SIY": ny, "IM_SIZ": n_frames, "IM_SIT": 1},
+        data=raw,
+    )
+
+    full = Dataset(path)
+    ra = Dataset(path, mmap=True)
+    assert full.shape == (nx, ny, n_frames)
+    assert full.dim_type == ["spatial", "spatial", "frame"]
+    for idx in range(n_frames):
+        expected = (idx // n_movie) * 100 + (idx % n_movie)
+        assert np.allclose(full.data[:, :, idx], expected)
+        assert np.array_equal(ra.data[:, :, idx], full.data[:, :, idx])
+    assert np.array_equal(ra.data[:, :, -1], full.data[:, :, -1])
+    assert np.array_equal(ra.data[:, :, 3:15], full.data[:, :, 3:15])
+    restored = full._schema.serialize(full.data, full._schema.layouts).astype("<i2")
+    assert np.array_equal(restored, raw)
+
+
+@pytest.mark.parametrize(
+    ("acqp_extra", "reco_size", "n_frames"),
+    [
+        # 3D multi-inversion scan with NI=2, NR=3 -> rem=2 unexplained after NR=3 (e.g. MP2RAGE).
+        ({"ACQ_dim": 3, "NSLICES": 1, "NI": 2, "NR": 3, "ACQ_n_echo_images": 1, "ACQ_n_movie_frames": 1}, [2, 2, 2], 6),
+        # 2D inconsistent frame count where NR * echo == n_frames but declared NSLICES=4 is not consumed.
+        ({"ACQ_dim": 2, "NSLICES": 4, "NI": 8, "NR": 2, "ACQ_n_echo_images": 2, "ACQ_n_movie_frames": 1}, [2, 2], 4),
+    ],
+)
+def test_legacy_unexplained_or_inconsistent_loop_factors_stay_flat(tmp_path, acqp_extra, reco_size, n_frames):
+    raw = np.arange(int(np.prod(reco_size)) * n_frames, dtype="<i2").reshape((*reco_size, n_frames), order="F")
+    path = _write_legacy_2dseq(
+        tmp_path / f"flat_{n_frames}",
+        acqp={"ACQ_sw_version": ["<PV 3.0.1>"], **acqp_extra},
+        reco={
+            "RECO_size": np.array(reco_size),
+            "RECO_wordtype": "_16BIT_SGN_INT",
+            "RECO_byte_order": "littleEndian",
+            "RECO_transposition": 0,
+            "RECO_map_slope": 1.0,
+            "RECO_map_offset": 0.0,
+            "RECO_image_type": "MAGNITUDE_IMAGE",
+        },
+        d3proc={
+            "DATTYPE": "ip_short",
+            "IM_SIX": reco_size[0],
+            "IM_SIY": reco_size[1],
+            "IM_SIZ": reco_size[2] if len(reco_size) == 3 else n_frames,
+            "IM_SIT": n_frames if len(reco_size) == 3 else 1,
+        },
+        data=raw,
+    )
+
+    dataset = Dataset(path)
+    assert dataset.shape == (*reco_size, n_frames)
+    assert dataset.dim_type == ["spatial"] * len(reco_size) + ["frame"]
+    assert np.allclose(dataset.data, raw.astype(float))
 
 
 # ---------------------------------------------------------------------------
@@ -773,43 +865,198 @@ def test_2d_fg_slice_dependent_visucoredisksliceorder_array(tmp_path):
         assert np.allclose((full.affine_of_package(1) @ [0.0, 0.0, float(k), 1.0])[:3], pos_p1[k])
 
 
-def test_2d_fg_echo_dependent_visucoredisksliceorder_and_mmap(tmp_path):
-    """VisuCoreDiskSliceOrder bound to FG_ECHO flips slices per package only for reversed echoes."""
+@pytest.mark.parametrize(
+    "echo_orders",
+    [
+        ("disk_normal_slice_order", "disk_reverse_slice_order"),
+        ("disk_reverse_slice_order", "disk_normal_slice_order"),
+    ],
+)
+@pytest.mark.parametrize("multipack", [False, True])
+def test_2d_fg_echo_disk_order_with_shared_positions_warns_and_preserves_affine_agreement(tmp_path, echo_orders, multipack):
+    """If VisuCoreDiskSliceOrder varies on FG_ECHO while VisuCorePosition depends only on FG_SLICE,
+    do not flip a subset of echoes; warn and keep stored order so every echo agrees with affine."""
     echoes, slices = 2, 5
     stored = np.zeros((2, 2, echoes, slices), dtype=np.int16)
     for echo in range(echoes):
         for slc in range(slices):
             stored[:, :, echo, slc] = echo * 100 + slc
-    positions = np.vstack(
-        [
-            stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), 3),
-            stacked_positions((0.0, -20.0, -20.0), (-1.0, 0.0, 0.0), 2),
-        ]
-    )
-    orientations = np.vstack([axial_orientation(3), np.tile(SAGITTAL_VISU, (2, 1))])
+
+    if multipack:
+        packages = [(0, 3), (3, 2)]
+        positions = np.vstack(
+            [
+                stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), 3),
+                stacked_positions((0.0, -20.0, -20.0), (-1.0, 0.0, 0.0), 2),
+            ]
+        )
+        orientations = np.vstack([axial_orientation(3), np.tile(SAGITTAL_VISU, (2, 1))])
+        slice_pack_distance = [1.0, 1.0]
+    else:
+        packages = [(0, 5)]
+        positions = stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), 5)
+        orientations = axial_orientation(5)
+        slice_pack_distance = [1.0]
 
     path = write_2dseq(
-        tmp_path / "echo_dep" / "pdata" / "1",
+        tmp_path / f"shared_{echo_orders[0]}_{multipack}" / "pdata" / "1",
         size=(2, 2),
         extent=(20.0, 20.0),
         frame_groups=(("FG_ECHO", echoes), ("FG_SLICE", slices)),
         positions=positions,
         orientations=orientations,
-        slice_packs=(1, [(0, 3), (3, 2)]),
-        slice_pack_distance=[1.0, 1.0],
+        slice_packs=(1, packages),
+        slice_pack_distance=slice_pack_distance,
         extra={
-            "VisuCoreDiskSliceOrder": Verbatim("( 2 )\ndisk_normal_slice_order disk_reverse_slice_order"),
+            "VisuCoreDiskSliceOrder": Verbatim(f"( 2 )\n{echo_orders[0]} {echo_orders[1]}"),
             "VisuFGOrderDesc": Verbatim(f"( 2 )\n({echoes}, <FG_ECHO>, <>, 0, 1) ({slices}, <FG_SLICE>, <>, 1, 2)"),
             "VisuGroupDepVals": Verbatim("( 3 )\n(<VisuCoreDiskSliceOrder>, 0) (<VisuCorePosition>, 0) (<VisuCoreOrientation>, 0)"),
         },
         data=stored,
     )
 
-    full = Dataset(path)
+    with pytest.warns(RuntimeWarning, match="VisuCoreDiskSliceOrder varies across a non-slice frame group"):
+        full = Dataset(path)
     ra = Dataset(path, mmap=True)
-    # Echo 0 normal: [0, 1, 2, 3, 4]; Echo 1 reversed per pack: [102, 101, 100, 104, 103].
-    assert [int(full.data[0, 0, 0, s]) for s in range(slices)] == [0, 1, 2, 3, 4]
-    assert [int(full.data[0, 0, 1, s]) for s in range(slices)] == [102, 101, 100, 104, 103]
+
+    # Stored slice order is preserved for both echoes.
+    for echo in range(echoes):
+        assert [int(full.data[0, 0, echo, s]) for s in range(slices)] == [echo * 100 + s for s in range(slices)]
+
+    # Every echo and every slice agrees with affine_of_package (0 mm error).
+    for pack_idx, (first, count) in enumerate(packages):
+        aff = full.affine_of_package(pack_idx)
+        for echo in range(echoes):
+            for k in range(count):
+                disk_slice = int(full.data[0, 0, echo, first + k]) - echo * 100
+                affine_pos = (aff @ [0.0, 0.0, float(k), 1.0])[:3]
+                assert np.allclose(affine_pos, positions[disk_slice])
+
+    fg_pos = full.frame_group_values["VisuCorePosition"]
+    assert np.allclose(fg_pos[0, 0, 0], positions)
+
+    serialized = full._schema.serialize(full.data, full._schema.layouts)
+    assert np.array_equal(serialized, stored.reshape((2, 2, echoes * slices), order="F"))
+
+    with pytest.warns(RuntimeWarning, match="VisuCoreDiskSliceOrder varies across a non-slice frame group"):
+        assert np.array_equal(ra.data[:, :, 0, :], full.data[:, :, 0, :])
+    assert np.array_equal(ra.data[:, :, 1, :], full.data[:, :, 1, :])
+    assert np.array_equal(ra.data[:, :, 1, 0], full.data[:, :, 1, 0])
+    assert np.array_equal(ra.data[:, :, 0, -1], full.data[:, :, 0, -1])
+    assert np.array_equal(ra.data[:, :, :, 1:4], full.data[:, :, :, 1:4])
+    assert np.array_equal(ra.data[:, :, :, :], full.data)
+
+
+def test_2d_fg_echo_disk_order_with_constant_per_frame_positions_warns_and_stays_unflipped(tmp_path):
+    """Per-frame VisuCorePosition that does not vary across FG_ECHO still keeps stored order with a warning."""
+    echoes, slices = 2, 5
+    stored = np.zeros((2, 2, echoes, slices), dtype=np.int16)
+    base_positions = stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), slices)
+    per_frame_positions = np.zeros((echoes, slices, 3), dtype=float)
+    for echo in range(echoes):
+        for slc in range(slices):
+            stored[:, :, echo, slc] = echo * 100 + slc
+            per_frame_positions[echo, slc] = base_positions[slc]
+
+    path = write_2dseq(
+        tmp_path / "const_per_frame" / "pdata" / "1",
+        size=(2, 2),
+        extent=(20.0, 20.0),
+        frame_groups=(("FG_ECHO", echoes), ("FG_SLICE", slices)),
+        positions=per_frame_positions.reshape((-1, 3), order="F"),
+        orientations=axial_orientation(slices),
+        slice_packs=(1, [(0, slices)]),
+        slice_pack_distance=[1.0],
+        extra={
+            "VisuCoreDiskSliceOrder": Verbatim("( 2 )\ndisk_normal_slice_order disk_reverse_slice_order"),
+            "VisuFGOrderDesc": Verbatim(f"( 2 )\n({echoes}, <FG_ECHO>, <>, 0, 1) ({slices}, <FG_SLICE>, <>, 1, 1)"),
+            "VisuGroupDepVals": Verbatim("( 2 )\n(<VisuCoreDiskSliceOrder>, 0) (<VisuCoreOrientation>, 0)"),
+        },
+        data=stored,
+    )
+
+    with pytest.warns(RuntimeWarning, match="VisuCoreDiskSliceOrder varies across a non-slice frame group"):
+        full = Dataset(path)
+    ra = Dataset(path, mmap=True)
+    aff = full.affine_of_package(0)
+
+    for echo in range(echoes):
+        assert [int(full.data[0, 0, echo, s]) for s in range(slices)] == [echo * 100 + s for s in range(slices)]
+        for k in range(slices):
+            assert np.allclose((aff @ [0.0, 0.0, float(k), 1.0])[:3], base_positions[k])
+
+    assert np.array_equal(full._schema.serialize(full.data, full._schema.layouts), stored.reshape((2, 2, echoes * slices), order="F"))
+    with pytest.warns(RuntimeWarning, match="VisuCoreDiskSliceOrder varies across a non-slice frame group"):
+        assert np.array_equal(ra.data[:, :, 1, :], full.data[:, :, 1, :])
+    assert np.array_equal(ra.data[:, :, :, 1:4], full.data[:, :, :, 1:4])
+
+
+@pytest.mark.parametrize(
+    "echo_orders",
+    [
+        ("disk_normal_slice_order", "disk_reverse_slice_order"),
+        ("disk_reverse_slice_order", "disk_normal_slice_order"),
+    ],
+)
+@pytest.mark.parametrize("include_pack_params", [True, False])
+def test_2d_fg_echo_dependent_visucoredisksliceorder_and_mmap(tmp_path, echo_orders, include_pack_params):
+    """When per-frame VisuCorePosition also changes along FG_ECHO, reverse only reversed echoes per package
+    and verify both data and affine_of_package match every frame's stored VisuCorePosition to 0 mm."""
+    echoes, slices = 2, 5
+    packages = [(0, 3), (3, 2)]
+    pos_p0 = stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), 3)
+    pos_p1 = stacked_positions((0.0, -20.0, -20.0), (-1.0, 0.0, 0.0), 2)
+    logical_positions = np.vstack([pos_p0, pos_p1])
+    orientations = np.vstack([axial_orientation(3), np.tile(SAGITTAL_VISU, (2, 1))])
+
+    # On disk, each reversed echo stores both pixels and per-frame VisuCorePosition reversed per package.
+    stored = np.zeros((2, 2, echoes, slices), dtype=np.int16)
+    stored_positions_fg = np.zeros((echoes, slices, 3), dtype=float)
+    for echo, order_name in enumerate(echo_orders):
+        is_rev = order_name == "disk_reverse_slice_order"
+        for first, count in packages:
+            for k in range(count):
+                disk_slc = first + (count - 1 - k if is_rev else k)
+                logical_slc = first + k
+                stored[:, :, echo, disk_slc] = echo * 100 + disk_slc
+                stored_positions_fg[echo, disk_slc] = logical_positions[logical_slc]
+
+    path = write_2dseq(
+        tmp_path / f"echo_dep_{echo_orders[0]}_{include_pack_params}" / "pdata" / "1",
+        size=(2, 2),
+        extent=(20.0, 20.0),
+        frame_groups=(("FG_ECHO", echoes), ("FG_SLICE", slices)),
+        positions=stored_positions_fg.reshape((-1, 3), order="F"),
+        orientations=orientations,
+        slice_packs=(1, packages) if include_pack_params else None,
+        slice_pack_distance=[1.0, 1.0] if include_pack_params else None,
+        extra={
+            "VisuCoreDiskSliceOrder": Verbatim(f"( 2 )\n{echo_orders[0]} {echo_orders[1]}"),
+            "VisuFGOrderDesc": Verbatim(f"( 2 )\n({echoes}, <FG_ECHO>, <>, 0, 1) ({slices}, <FG_SLICE>, <>, 1, 1)"),
+            "VisuGroupDepVals": Verbatim("( 2 )\n(<VisuCoreDiskSliceOrder>, 0) (<VisuCoreOrientation>, 0)"),
+        },
+        data=stored,
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        full = Dataset(path)
+        ra = Dataset(path, mmap=True)
+        affines = [full.affine_of_package(i) for i in range(len(packages))]
+        assert full.slice_packages_index() == packages
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    for echo, order_name in enumerate(echo_orders):
+        expected_vals = [echo * 100 + s for s in ([2, 1, 0, 4, 3] if order_name == "disk_reverse_slice_order" else [0, 1, 2, 3, 4])]
+        assert [int(full.data[0, 0, echo, s]) for s in range(slices)] == expected_vals
+
+        for pack_idx, (first, count) in enumerate(packages):
+            aff = affines[pack_idx]
+            for k in range(count):
+                disk_slc = int(full.data[0, 0, echo, first + k]) - echo * 100
+                affine_pos = (aff @ [0.0, 0.0, float(k), 1.0])[:3]
+                assert np.allclose(affine_pos, stored_positions_fg[echo, disk_slc])
+                assert np.allclose(affine_pos, logical_positions[first + k])
 
     serialized = full._schema.serialize(full.data, full._schema.layouts)
     assert np.array_equal(serialized, stored.reshape((2, 2, echoes * slices), order="F"))
@@ -818,7 +1065,51 @@ def test_2d_fg_echo_dependent_visucoredisksliceorder_and_mmap(tmp_path):
     assert np.array_equal(ra.data[:, :, 1, :], full.data[:, :, 1, :])
     assert np.array_equal(ra.data[:, :, 1, 0], full.data[:, :, 1, 0])
     assert np.array_equal(ra.data[:, :, 0, 0], full.data[:, :, 0, 0])
+    assert np.array_equal(ra.data[:, :, 1, -1], full.data[:, :, 1, -1])
     assert np.array_equal(ra.data[:, :, :, 1:4], full.data[:, :, :, 1:4])
+    assert np.array_equal(ra.data[:, :, :, :], full.data)
+
+
+def test_2d_uniform_fg_echo_reverse_with_shared_positions_flips_all_echoes_and_affine(tmp_path):
+    """Uniform [reverse, reverse] bound to FG_ECHO flips all echoes and shared FG_SLICE positions together."""
+    echoes, slices = 2, 5
+    stored = np.zeros((2, 2, echoes, slices), dtype=np.int16)
+    for echo in range(echoes):
+        for slc in range(slices):
+            stored[:, :, echo, slc] = echo * 100 + slc
+    positions = stacked_positions((-20.0, -20.0, 0.0), (0.0, 0.0, 1.0), slices)
+
+    path = write_2dseq(
+        tmp_path / "uniform_echo_rev" / "pdata" / "1",
+        size=(2, 2),
+        extent=(20.0, 20.0),
+        frame_groups=(("FG_ECHO", echoes), ("FG_SLICE", slices)),
+        positions=positions,
+        orientations=axial_orientation(slices),
+        slice_packs=(1, [(0, slices)]),
+        slice_pack_distance=[1.0],
+        extra={
+            "VisuCoreDiskSliceOrder": Verbatim("( 2 )\ndisk_reverse_slice_order disk_reverse_slice_order"),
+            "VisuFGOrderDesc": Verbatim(f"( 2 )\n({echoes}, <FG_ECHO>, <>, 0, 1) ({slices}, <FG_SLICE>, <>, 1, 2)"),
+            "VisuGroupDepVals": Verbatim("( 3 )\n(<VisuCoreDiskSliceOrder>, 0) (<VisuCorePosition>, 0) (<VisuCoreOrientation>, 0)"),
+        },
+        data=stored,
+    )
+
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        full = Dataset(path)
+        ra = Dataset(path, mmap=True)
+        aff = full.affine_of_package(0)
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+    for echo in range(echoes):
+        assert [int(full.data[0, 0, echo, s]) for s in range(slices)] == [echo * 100 + (slices - 1 - s) for s in range(slices)]
+        for k in range(slices):
+            disk_slc = int(full.data[0, 0, echo, k]) - echo * 100
+            assert np.allclose((aff @ [0.0, 0.0, float(k), 1.0])[:3], positions[disk_slc])
+    assert np.array_equal(ra.data[:, :, :, :], full.data)
+    assert np.array_equal(full._schema.serialize(full.data, full._schema.layouts), stored.reshape((2, 2, echoes * slices), order="F"))
 
 
 def test_3d_multipack_mixed_visucoredisksliceorder_flips_selected_volumes_only(tmp_path):

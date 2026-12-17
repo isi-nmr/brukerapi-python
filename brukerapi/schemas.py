@@ -1125,21 +1125,26 @@ class Schema2dseq(Schema):
             return None
         return np.arange(slice_count - 1, -1, -1, dtype=int)
 
-    def _has_non_slice_fg_disk_order(self, fg_shape, encoded_dim, fg_slice_rel, frame_index=None):
-        """Return per-frame reverse mask if ``VisuCoreDiskSliceOrder`` varies across non-slice frame groups, else None."""
-        flags = self._disk_reverse_slice_order_flags()
-        if flags.size <= 1 or flags.all() or not flags.any() or not hasattr(self._dataset, "_disk_reverse_frame_flags") or len(fg_shape) <= 1:
-            return None
-        full_fg = tuple(getattr(self._dataset, "shape_fg", ()) or fg_shape)
-        full_mask = self._dataset._disk_reverse_frame_flags(full_fg, encoded_dim=encoded_dim, fg_slice_rel=fg_slice_rel)
-        if full_mask is None:
-            return None
-        other_axes = [ax for ax in range(len(full_fg)) if ax != fg_slice_rel]
-        if not any(not np.all(full_mask == np.take(full_mask, [0], axis=ax)) for ax in other_axes):
-            return None
+    def _non_slice_fg_disk_order_status(self, fg_shape, encoded_dim, fg_slice_rel, *, frame_index=None, warn=False):
+        """Return ``(status, frame_mask)`` for non-slice-FG ``VisuCoreDiskSliceOrder`` variation."""
+        if not hasattr(self._dataset, "_non_slice_fg_disk_order_info"):
+            return "none", None
+        status, full_mask = self._dataset._non_slice_fg_disk_order_info(
+            encoded_dim=encoded_dim,
+            fg_slice_rel=fg_slice_rel,
+            warn=warn,
+        )
+        if status != "consistent" or full_mask is None:
+            return status, None
         if frame_index is not None:
-            return self._dataset._disk_reverse_frame_flags(fg_shape, encoded_dim=encoded_dim, fg_slice_rel=fg_slice_rel, frame_index=frame_index)
-        return full_mask
+            frame_mask = self._dataset._disk_reverse_frame_flags(
+                fg_shape,
+                encoded_dim=encoded_dim,
+                fg_slice_rel=fg_slice_rel,
+                frame_index=frame_index,
+            )
+            return "consistent", frame_mask
+        return "consistent", full_mask
 
     def _apply_disk_slice_order(self, data, layouts=None):
         if layouts and layouts.get("ra_disk_slice_mapped"):
@@ -1192,8 +1197,16 @@ class Schema2dseq(Schema):
             fg_shape = data.shape[encoded_dim:]
             fg_slice_rel = axis - encoded_dim
             frame_index = layouts.get("frame_index") if layouts else None
-            frame_mask = self._has_non_slice_fg_disk_order(fg_shape, encoded_dim, fg_slice_rel, frame_index=frame_index)
-            if frame_mask is not None:
+            status, frame_mask = self._non_slice_fg_disk_order_status(
+                fg_shape,
+                encoded_dim,
+                fg_slice_rel,
+                frame_index=frame_index,
+                warn=not (layouts and layouts.get("is_serialize")),
+            )
+            if status == "inconsistent":
+                return data
+            if status == "consistent" and frame_mask is not None:
                 slice_count = data.shape[axis]
                 packages = self._dataset._valid_packages_for_slice_count(slice_count)
                 other_axes = [ax for ax in range(len(fg_shape)) if ax != fg_slice_rel]
@@ -1341,7 +1354,7 @@ class Schema2dseq(Schema):
 
     def serialize(self, data, layout):
         data = self._split_complex_frames(data, layout)
-        data = self._apply_disk_slice_order(data, layout)
+        data = self._apply_disk_slice_order(data, {**layout, "is_serialize": True})
         data = self._framegroups_to_frames(data, layout)
         data = self._scale_frames(data, layout, "BW")
         return self._apply_core_transposition(data, layout, inverse=True)
@@ -1373,7 +1386,10 @@ class Schema2dseq(Schema):
 
         if encoded_dim is not None and axis >= encoded_dim:
             fg_shape = self.layouts["shape_fg"]
-            if self._has_non_slice_fg_disk_order(fg_shape, encoded_dim, axis - encoded_dim) is not None:
+            status, _ = self._non_slice_fg_disk_order_status(fg_shape, encoded_dim, axis - encoded_dim, warn=False)
+            if status == "inconsistent":
+                return slice_, None, False
+            if status == "consistent":
                 mapped[axis] = slice(None)
                 if isinstance(sel, (int, np.integer)):
                     index = int(sel) + size if sel < 0 else int(sel)
