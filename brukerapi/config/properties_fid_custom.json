@@ -57,6 +57,13 @@
   ],
   "id": [
     {
+      "cmd": "'FID_REFSCAN_{}_{}_{}'.format(@exp_id, @subj_id, @study_nr)",
+      "conditions": [
+        "@subtype=='refscan'"
+      ],
+      "comment": "spec 3.5: distinguish EXPNO fid.refscan from primary fid in folder reports"
+    },
+    {
       "cmd": "'FID_{}_{}_{}'.format(@exp_id, @subj_id, @study_nr)",
       "conditions": [
       ]

@@ -20,6 +20,7 @@ Dataset types
 Supported primary binary names are:
 
 * ``fid`` (ParaVision ``acqp``/``method``, or TopSpin ``acqus``-only 1D FID)
+* ``fid.refscan`` (pre-PV360 3.0 EXPNO 32-bit integer spectroscopy reference scan)
 * ``ser`` (TopSpin multidimensional serial FIDs and PV360 ``pv2tsdata/<procno>/`` exports)
 * ``fid_proc.64`` and ``fid_refscan.64``
 * ``2dseq``
@@ -49,6 +50,14 @@ different processing stages (see ``FILE_FORMAT.md`` sections 3.1, 3.2, 3.5, and
   ``acqp``/``method`` on ParaVision, or a 1D TopSpin FID governed by ``acqus``
   when ``acqp`` is absent (such as inside ``pv2tsdata/<procno>/`` or TopSpin NMR
   experiments).
+* ``fid.refscan`` (pre-PV360 3.0 EXPNO): channel-combined 32-bit signed integer
+  complex spectroscopy water/reference scan governed by ``BYTORDA`` and
+  ``PVM_SpecMatrix`` with no 1024-byte zero-padding (replaced in PV360 3.0+ by
+  ``pdata/<procno>/fid_refscan.64``); retains the digital-filter group delay
+  recorded in ``ACQ_RxFilterInfo[0].groupDelay`` or non-negative ``GRPDLY`` /
+  ``PVM_DigShift``. Exposed with ``type == "fid"`` and ``subtype == "refscan"``
+  (without ``channels``, ``scheme_id``, ``.raw``, or ``.to_kspace()``); select
+  raw FIDs with ``type == "fid" and subtype == ""``.
 * ``pdata/<procno>/fid_proc.64`` and ``pdata/<procno>/fid_refscan.64`` (PV360
   3.0+ PROCNO): 64-bit IEEE float complex spectroscopy FIDs and water/reference
   scans produced by ParaVision's reconstruction pipeline (channel-combined,
