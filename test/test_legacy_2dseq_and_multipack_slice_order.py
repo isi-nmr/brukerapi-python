@@ -745,7 +745,7 @@ def test_2d_mixed_per_package_visucoredisksliceorder_array(tmp_path):
 
 
 def test_2d_fg_slice_dependent_visucoredisksliceorder_array(tmp_path):
-    """Per-slice VisuCoreDiskSliceOrder tied to FG_SLICE via VisuGroupDepVals (spec 7.4 L2690)."""
+    """Per-slice VisuCoreDiskSliceOrder tied to FG_SLICE via VisuGroupDepVals (spec 7.3/7.4)."""
     pos_p0 = stacked_positions((-20.0, -20.0, -3.0), (0.0, 0.0, 1.5), 5)
     pos_p1 = stacked_positions((0.0, -20.0, -20.0), (-1.0, 0.0, 0.0), 3)
     positions = np.vstack([pos_p0, pos_p1])
