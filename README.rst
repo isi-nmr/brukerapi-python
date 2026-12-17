@@ -204,6 +204,15 @@ Spectroscopy files serve distinct roles across ParaVision and TopSpin workflows:
   ``BYTORDA``, integer scaling ``NC`` (``2**NC``), and 1024-byte per-FID
   zero-padding.
 
+On PV6/PV7 job-based spectroscopy/CSI (when ``fid`` coexists with
+``rawdata.job0``) and PV360 1.0–2.x spectroscopy/CSI, the EXPNO ``fid`` is
+written by the reconstruction pipeline rather than the receiver: it is
+channel-combined (``channels == 1`` in both ``.data`` and ``.raw``; PV360 1.1
+CSI stores 64-bit IEEE float when ``reco`` omits ``FILECAST0``), and for CSI
+its spatial axes are already Fourier-transformed so ``to_kspace()`` raises
+``UnsupportedDatasetType`` (read ``rawdata.job0`` for uncombined spatial
+k-space).
+
 Known pulse-program names use dedicated layouts. For custom sequences the
 reader also infers common acquisition families from metadata; callers can pass
 ``scheme_id=`` when inference is ambiguous. Rawdata is returned as complex

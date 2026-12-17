@@ -13,6 +13,7 @@
   "scheme_id": [
     {
       "cmd": "'CART_2D'" ,
+      "comment": "Evaluation order matters: scheme_id and block_count must stay before numpy_dtype and channels so PV6/PV7/PV360 spectroscopy/CSI rules can gate on @scheme_id and @block_count",
       "conditions": [
         ["#PULPROG",
           [
@@ -156,6 +157,7 @@
   "block_count": [
     {
       "cmd": "#NPro*#PVM_EncMatrix[2]*#NI*#NR",
+      "comment": "Evaluation order matters: block_count must stay before numpy_dtype and channels so byte-size checks can read @block_count",
       "conditions": [
         "@scheme_id=='RADIAL'",
         "#ACQ_dim==3",
@@ -297,9 +299,10 @@
           "@scheme_id in ['SPECTROSCOPY', 'CSI']",
           "#BYTORDA in ['little', 'big']",
           "@path.is_file()",
+          "not ('RecoStageNodes' in self and 'FILECAST0' in str(self['RecoStageNodes'].val_str))",
           "file_size(@path) == int(#ACQ_jobs.nested[0][0]) * int(@block_count) * 8"
         ],
-        "comment": "spec 3.1/3.3/10.2: PV360 1.1 CSI reconstruction omits FILECAST0 after RecoAddFilter/RecoTeeFilter and writes 64-bit IEEE float channel-combined fid (predecessor of PV360 3.0+ fid_proc.64, spec 3.5)"
+        "comment": "spec 3.1/3.3/10.2: PV360 1.1 CSI reconstruction omits FILECAST0 after RecoAddFilter/RecoTeeFilter and writes 64-bit IEEE float channel-combined fid (predecessor of PV360 3.0+ fid_proc.64, spec 3.5); relies on scheme_id and block_count being evaluated earlier in this file and rejects float64 when loaded reco declares FILECAST0"
     },
     {
         "cmd": "np.dtype('i4').newbyteorder('<')",
@@ -349,24 +352,12 @@
         "@scheme_id in ['SPECTROSCOPY', 'CSI']",
         "int(#PVM_EncNReceivers) > 1",
         "#GO_block_size=='Standard_KBlock_Format'",
-        "@path.is_file()",
-        "file_size(@path) == int(np.ceil(#ACQ_size.tuple[0] * @numpy_dtype.itemsize / 1024.)) * 1024 * int(@block_count)",
-        "file_size(@path) != int(np.ceil(#ACQ_size.tuple[0] * int(#PVM_EncNReceivers) * @numpy_dtype.itemsize / 1024.)) * 1024 * int(@block_count)"
-      ],
-      "comment": "spec 3.1/3.3/10.2: PV6/PV7 job-based spectroscopy/CSI writes uncombined channels to rawdata.job0 and a channel-combined fid from RecoAddFilter/RecoFileSink"
-    },
-    {
-      "cmd": "1",
-      "conditions": [
-        "@scheme_id in ['SPECTROSCOPY', 'CSI']",
-        "int(#PVM_EncNReceivers) > 1",
-        "#GO_block_size=='Standard_KBlock_Format'",
         "#ACQ_jobs_size >= 1",
         "@path.is_file()",
         "(@path.parent / 'rawdata.job0').is_file()",
         "file_size(@path) == int(np.ceil(#ACQ_size.tuple[0] * @numpy_dtype.itemsize / 1024.)) * 1024 * int(@block_count)"
       ],
-      "comment": "spec 3.1/3.3/10.2: channel-combined PV6/PV7 K-block spectroscopy/CSI fid whose 1-channel and N-channel blocks pad to the same 1 kB multiple, disambiguated by coexisting rawdata.job0"
+      "comment": "spec 3.1/3.3/10.2: PV6/PV7 job-based K-block spectroscopy/CSI writes uncombined channels to rawdata.job0 and a channel-combined fid from RecoAddFilter/RecoFileSink; requiring ACQ_jobs_size >= 1 and sibling rawdata.job0 prevents aborted uncombined scans from matching"
     },
     {
       "cmd": "1",
@@ -374,10 +365,12 @@
         "@scheme_id in ['SPECTROSCOPY', 'CSI']",
         "int(#PVM_EncNReceivers) > 1",
         "#GO_block_size!='Standard_KBlock_Format'",
+        "#ACQ_jobs_size >= 1",
         "@path.is_file()",
+        "(@path.parent / 'rawdata.job0').is_file()",
         "file_size(@path) == int(#ACQ_size.tuple[0]) * @numpy_dtype.itemsize * int(@block_count)"
       ],
-      "comment": "spec 3.1/3.3/10.2: continuous-block channel-combined PV6/PV7 spectroscopy/CSI fid"
+      "comment": "spec 3.1/3.3/10.2: PV6/PV7 job-based continuous-block spectroscopy/CSI writes uncombined channels to rawdata.job0 and a channel-combined fid from RecoAddFilter/RecoFileSink; requiring ACQ_jobs_size >= 1 and sibling rawdata.job0 prevents aborted uncombined scans from matching"
     },
     {
       "cmd": "int(#PVM_EncNReceivers)",
