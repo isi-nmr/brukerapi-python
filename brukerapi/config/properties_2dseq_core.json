@@ -196,8 +196,9 @@
         "conditions": []
       },
       {
-        "cmd": "@shape_frames",
-        "conditions": []
+        "cmd": "@_legacy_shape_fg()",
+        "conditions": [],
+        "comment": "spec 5.2 / 6.11 / 8: factor legacy PV2.x-3.x NSLICES/NI/NR/echo/movie/complex frames when visu_pars is absent; Visu datasets without VisuFGOrderDesc keep shape_frames"
       }
   ],
   "encoded_dim": [
@@ -267,7 +268,7 @@
       "conditions": ["@is_single_slice==False"]
     },
     {
-      "cmd": "['spatial'] * len(@shape_block) + ['frame'] * len(@shape_fg)",
+      "cmd": "['spatial'] * len(@shape_block) + @_legacy_dim_type()",
       "conditions": [],
       "comment": "experimental legacy PV2.x-3.x fallback when VisuCoreDimDesc is absent"
     }

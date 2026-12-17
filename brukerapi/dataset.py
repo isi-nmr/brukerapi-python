@@ -888,11 +888,124 @@ class Dataset:
                 self.scheme_id = scheme_id
                 self._properties.append("scheme_id")
 
+        if self.type == "2dseq" and property[0] in {"slope", "offset"} and not hasattr(self, property[0]) and "visu_pars" not in (self._parameters or {}):
+            # Spec 1.3 / 8 / 13.3: d3proc-only legacy 2dseq reconstructions
+            # carry neither visu_pars nor reco scaling parameters; default to
+            # identity scaling so dataset.slope / dataset.offset never raise.
+            setattr(self, property[0], np.array([1.0 if property[0] == "slope" else 0.0]))
+            self._properties.append(property[0])
+
     def _parameter_value(self, key, default=None):
         try:
             return self[key].value
         except KeyError:
             return default
+
+    def _positive_int_parameter(self, *names):
+        """First positive integer among `names`, or None if absent/invalid."""
+        for name in names:
+            value = self._parameter_value(name)
+            if value is None:
+                continue
+            try:
+                parsed = int(np.atleast_1d(value).reshape(-1)[0])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if parsed > 0:
+                return parsed
+        return None
+
+    def _legacy_frame_layout(self):
+        """Factor legacy PV2.x-3.x ``2dseq`` frames into semantic axes (spec 5.2, 6.11, 8).
+
+        Visu datasets without ``VisuFGOrderDesc`` keep their raw ``shape_frames``
+        unchanged. Legacy datasets lacking ``visu_pars`` factor ``NI * NR`` (and
+        ``COMPLEX_IMAGE`` doubling) in Fortran fastest-to-slowest order:
+        ``FG_ECHO``, ``FG_SLICE``, ``FG_MOVIE``, ``FG_CYCLE``, ``FG_COMPLEX``.
+        """
+        shape_frames = tuple(getattr(self, "shape_frames", (1,)) or (1,))
+        if "visu_pars" in (self._parameters or {}):
+            return shape_frames, ["frame"] * len(shape_frames)
+
+        n_frames = int(shape_frames[0]) if shape_frames else 1
+        if len(shape_frames) != 1 or n_frames <= 1:
+            return shape_frames, ["frame"] * len(shape_frames)
+
+        encoded_dim = len(getattr(self, "shape_block", ()) or ())
+        img_type = self._parameter_value("RECO_image_type")
+        is_complex = img_type is not None and "COMPLEX" in str(img_type).upper()
+        nr = self._positive_int_parameter("NR")
+        ni = self._positive_int_parameter("NI")
+        n_echo = self._positive_int_parameter("ACQ_n_echo_images", "IMND_n_echo_images")
+        n_movie = self._positive_int_parameter("ACQ_n_movie_frames")
+        nslices = self._positive_int_parameter("NSLICES", "IMND_n_slices")
+
+        # Do not guess axis semantics when a minimal legacy dataset (e.g.
+        # d3proc-only or NI/NR without NSLICES/echo/movie/complex) omits all
+        # semantic frame descriptors.
+        has_semantic = any(
+            (
+                is_complex,
+                bool(n_echo and n_echo > 1),
+                bool(n_movie and n_movie > 1),
+                encoded_dim == 2 and nslices is not None,
+                encoded_dim != 2 and bool(nr and nr > 1),
+            )
+        )
+        if not has_semantic:
+            return (n_frames,), ["frame"]
+
+        rem = n_frames
+        outer = []
+        inner = []
+
+        if is_complex and rem % 2 == 0:
+            outer.append(("FG_COMPLEX", 2))
+            rem //= 2
+
+        ni_base = (nslices if (encoded_dim == 2 and nslices) else 1) * (n_echo if (n_echo and n_echo > 1) else 1)
+        movie_in_ni = bool(n_movie and n_movie > 1 and ni is not None and ni % (ni_base * n_movie) == 0)
+        movie_done = False
+
+        if nr and nr > 1 and rem % nr == 0:
+            if not movie_in_ni and n_movie and n_movie > 1 and nr % n_movie == 0:
+                cycles = nr // n_movie
+                if cycles > 1:
+                    outer.append(("FG_CYCLE", cycles))
+                outer.append(("FG_MOVIE", n_movie))
+                movie_done = True
+            else:
+                outer.append(("FG_CYCLE", nr))
+            rem //= nr
+
+        if n_echo and n_echo > 1 and rem % n_echo == 0:
+            inner.append(("FG_ECHO", n_echo))
+            rem //= n_echo
+
+        if encoded_dim == 2 and nslices and nslices > 1 and rem % nslices == 0:
+            inner.append(("FG_SLICE", nslices))
+            rem //= nslices
+
+        if not movie_done and n_movie and n_movie > 1 and rem % n_movie == 0:
+            inner.append(("FG_MOVIE", n_movie))
+            rem //= n_movie
+
+        if rem > 1:
+            if inner and not any(name == "FG_CYCLE" for name, _ in outer):
+                inner.append(("FG_CYCLE", rem))
+            else:
+                inner.append(("frame", rem))
+
+        axes = inner + list(reversed(outer))
+        if not axes:
+            axes = [("frame", n_frames)]
+        return tuple(size for _, size in axes), [name for name, _ in axes]
+
+    def _legacy_shape_fg(self):
+        return self._legacy_frame_layout()[0]
+
+    def _legacy_dim_type(self):
+        return self._legacy_frame_layout()[1]
 
     def _rawdata_job_index(self):
         """Index of this PV360 rawdata job in ``ACQ_jobs`` (spec 13.1)."""
@@ -1657,24 +1770,171 @@ class Dataset:
     def data(self, value):
         self._data = value
 
-    def _is_disk_reverse_slice_order(self):
-        """Whether ``VisuCoreDiskSliceOrder`` requests reversed slice storage (spec 7.2/7.3)."""
-        value = self._parameter_value("VisuCoreDiskSliceOrder")
+    @staticmethod
+    def _parse_disk_reverse_flags(value):
+        """Convert ``VisuCoreDiskSliceOrder`` (scalar or array) into a 1-D boolean array."""
         if value is None:
-            return False
+            return np.zeros(0, dtype=bool)
         values = np.atleast_1d(value).reshape(-1)
-        return bool(values.size and str(values[0]).strip().lower() == "disk_reverse_slice_order")
+        return np.array([str(entry).strip().lower() == "disk_reverse_slice_order" for entry in values], dtype=bool)
 
-    def _frame_geometry(self):
-        """Per-frame ``(position, orientation)`` in the order the data array is in.
+    def _disk_reverse_slice_order_flags(self):
+        """Per-entry reverse flags for ``VisuCoreDiskSliceOrder`` (spec 7.2/7.3/7.4)."""
+        return self._parse_disk_reverse_flags(self._parameter_value("VisuCoreDiskSliceOrder"))
 
-        ``VisuCoreDiskSliceOrder = disk_reverse_slice_order`` reverses the stored
-        frame order, and :class:`~brukerapi.schemas.Schema2dseq` flips the data
-        accordingly, so the geometry of a 2-D stack has to be reversed with it
-        (spec 7.2/7.3).  For a 3-D volume ``VisuCorePosition`` already refers to
-        the first voxel of the *last* stored frame, which is where the flip puts
-        index 0, so nothing moves.
+    def _is_disk_reverse_slice_order(self):
+        """Whether any entry of ``VisuCoreDiskSliceOrder`` requests reversed slice storage (spec 7.2/7.3/7.4)."""
+        return bool(self._disk_reverse_slice_order_flags().any())
+
+    def _visu_group_dep_owner(self, param_name):
+        """Return ``(group_name, group_len, dep_offset)`` if ``VisuGroupDepVals`` binds `param_name` to a frame group."""
+        dependencies = self._parameter_value("VisuGroupDepVals")
+        descriptors = self._parameter_value("VisuFGOrderDesc")
+        if dependencies is None or descriptors is None:
+            return None
+        if dependencies and isinstance(dependencies[0], str):
+            dependencies = [dependencies]
+        if descriptors and not isinstance(descriptors[0], (list, tuple, np.ndarray)):
+            descriptors = [descriptors]
+        for descriptor in descriptors:
+            try:
+                fg_len = int(descriptor[0])
+                group_name = str(descriptor[1])
+                vals_start, vals_count = int(descriptor[3]), int(descriptor[4])
+            except (IndexError, TypeError, ValueError):
+                continue
+            for index in range(vals_start, vals_start + vals_count):
+                if not (0 <= index < len(dependencies)) or len(dependencies[index]) < 2:
+                    continue
+                if str(dependencies[index][0]) == param_name:
+                    try:
+                        dep_offset = int(dependencies[index][1])
+                    except (TypeError, ValueError):
+                        dep_offset = 0
+                    return group_name, fg_len, dep_offset
+        return None
+
+    def _valid_packages_for_slice_count(self, slice_count, packages=None):
+        """Validated ``[(first, count)]`` slice-package ranges covering `slice_count`."""
+        if packages is None:
+            packages = self.slice_packages_index()
+        if not packages:
+            return [(0, slice_count)]
+        valid = all(count >= 0 and first >= 0 and first + count <= slice_count for first, count in packages)
+        if not valid or sum(count for _, count in packages) != slice_count:
+            return [(0, slice_count)]
+        return packages
+
+    def _disk_reverse_flags_for_packages(self, packages):
+        """Resolve per-package reverse booleans from ``VisuCoreDiskSliceOrder`` (spec 7.3/7.4/7.10)."""
+        flags = self._disk_reverse_slice_order_flags()
+        n_packs = len(packages)
+        if flags.size == 0 or not flags.any():
+            return [False] * n_packs
+        if flags.size == 1 or flags.all():
+            return [True] * n_packs
+
+        total_slices = sum(count for _, count in packages)
+        dep = self._visu_group_dep_owner("VisuCoreDiskSliceOrder")
+        if dep is not None:
+            group_name, fg_len, dep_offset = dep
+            window = flags[dep_offset : dep_offset + fg_len] if flags.size >= dep_offset + fg_len else flags
+            if str(group_name).upper() == "FG_SLICE":
+                return [bool(window[first]) if 0 <= first < window.size else False for first, _ in packages]
+            return [bool(window[0]) if window.size else False] * n_packs
+
+        if flags.size == n_packs:
+            return [bool(flags[index]) for index in range(n_packs)]
+        if flags.size == total_slices:
+            return [bool(flags[first]) if 0 <= first < flags.size else False for first, _ in packages]
+
+        shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
+        dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
+        encoded_dim = int(getattr(self, "encoded_dim", 2))
+        if shape_fg and flags.size == int(np.prod(shape_fg)) and "FG_SLICE" in dim_type:
+            fg_slice_rel = dim_type.index("FG_SLICE") - encoded_dim
+            if 0 <= fg_slice_rel < len(shape_fg) and shape_fg[fg_slice_rel] == total_slices:
+                flags_fg = flags.reshape(shape_fg, order="F")
+                selector = [0] * len(shape_fg)
+                selector[fg_slice_rel] = slice(None)
+                slice_flags = flags_fg[tuple(selector)]
+                return [bool(slice_flags[first]) for first, _ in packages]
+
+        return [bool(flags[min(index, flags.size - 1)]) for index in range(n_packs)]
+
+    def _disk_slice_order_permutation(self, slice_count, packages=None):
+        """Return a 1-D involution reversing slices within each reversed package, or None if identity."""
+        if slice_count <= 1:
+            return None
+        packages = self._valid_packages_for_slice_count(slice_count, packages=packages)
+        pack_flags = self._disk_reverse_flags_for_packages(packages)
+        if not any(pack_flags):
+            return None
+        perm = np.arange(slice_count, dtype=int)
+        for (first, count), is_rev in zip(packages, pack_flags):
+            if is_rev and count > 1:
+                perm[first : first + count] = perm[first : first + count][::-1]
+        if np.array_equal(perm, np.arange(slice_count, dtype=int)):
+            return None
+        return perm
+
+    def _disk_reverse_frame_flags(self, fg_shape, *, encoded_dim, fg_slice_rel=None, frame_index=None):
+        """Boolean array of shape `fg_shape` indicating reversed storage per frame-group position, or None.
+
+        Used when ``VisuCoreDiskSliceOrder`` varies across frames or non-slice frame groups
+        (spec 7.4: frame-group-dependent or ``VisuCoreFrameCount``-length arrays).
         """
+        flags = self._disk_reverse_slice_order_flags()
+        if flags.size == 0 or not flags.any():
+            return None
+        if flags.size == 1 or flags.all():
+            return np.ones(fg_shape, dtype=bool)
+
+        full_fg = tuple(getattr(self, "shape_fg", ()) or fg_shape)
+        full_frames = int(np.prod(full_fg, dtype=int)) if full_fg else 1
+        dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
+
+        dep = self._visu_group_dep_owner("VisuCoreDiskSliceOrder")
+        full_mask = None
+        if dep is not None:
+            group_name, fg_len, dep_offset = dep
+            window = flags[dep_offset : dep_offset + fg_len] if flags.size >= dep_offset + fg_len else flags
+            group_upper = str(group_name).upper()
+            if group_upper in dim_type:
+                rel_axis = dim_type.index(group_upper) - encoded_dim
+                if 0 <= rel_axis < len(full_fg) and window.size == full_fg[rel_axis]:
+                    bcast_shape = [1] * len(full_fg)
+                    bcast_shape[rel_axis] = fg_len
+                    full_mask = np.broadcast_to(window.reshape(bcast_shape), full_fg).copy()
+
+        if full_mask is None:
+            if flags.size == full_frames and full_fg:
+                full_mask = flags.reshape(full_fg, order="F")
+            elif encoded_dim == 3 and full_fg and flags.size == full_fg[0]:
+                bcast_shape = [1] * len(full_fg)
+                bcast_shape[0] = flags.size
+                full_mask = np.broadcast_to(flags.reshape(bcast_shape), full_fg).copy()
+            elif fg_slice_rel is not None and 0 <= fg_slice_rel < len(full_fg):
+                packages = self._valid_packages_for_slice_count(full_fg[fg_slice_rel])
+                pack_flags = self._disk_reverse_flags_for_packages(packages)
+                slice_flags = np.zeros(full_fg[fg_slice_rel], dtype=bool)
+                for (first, count), is_rev in zip(packages, pack_flags):
+                    slice_flags[first : first + count] = is_rev
+                bcast_shape = [1] * len(full_fg)
+                bcast_shape[fg_slice_rel] = full_fg[fg_slice_rel]
+                full_mask = np.broadcast_to(slice_flags.reshape(bcast_shape), full_fg).copy()
+            else:
+                return None
+
+        if frame_index is not None:
+            flat = full_mask.flatten(order="F")
+            return flat[np.asarray(frame_index, dtype=int)].reshape(fg_shape, order="F")
+        if full_mask.shape == tuple(fg_shape):
+            return full_mask
+        return None
+
+    def _raw_visu_geometry(self):
+        """Unreversed ``(position, orientation)`` arrays straight from ``visu_pars``."""
         position = self._parameter_value("VisuCorePosition")
         orientation = self._parameter_value("VisuCoreOrientation")
         if position is None or orientation is None:
@@ -1684,26 +1944,262 @@ class Dataset:
         orientation = np.atleast_2d(np.asarray(orientation, dtype=float))
         if orientation.shape[1] != 9 or position.shape[1] != 3:
             raise UnsupportedDatasetType(f"an image affine for {self.path}, whose frames carry no 3x3 orientation and 3-vector position (spec 7.2),")
+        return position, orientation
 
-        if self._is_disk_reverse_slice_order() and int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1:
-            position = position[::-1]
-            if orientation.shape[0] == position.shape[0]:
-                orientation = orientation[::-1]
+    def _frame_geometry(self):
+        """Per-frame ``(position, orientation)`` in the order the data array is in.
+
+        ``VisuCoreDiskSliceOrder = disk_reverse_slice_order`` reverses stored
+        slices within each slice package, and :class:`~brukerapi.schemas.Schema2dseq`
+        flips the data accordingly, so the geometry of a 2-D stack has to be
+        reversed per package with it (spec 7.2/7.3/7.4/7.10). For a 3-D volume
+        ``VisuCorePosition`` already refers to the first voxel of the *last*
+        stored frame, which is where the flip puts index 0, so nothing moves.
+        """
+        position, orientation = self._raw_visu_geometry()
+
+        if int(self._parameter_value("VisuCoreDim", 2)) < 3 and position.shape[0] > 1 and self._is_disk_reverse_slice_order():
+            packages = self.slice_packages_index()
+            total_slices = sum(count for _, count in packages)
+            perm = self._disk_slice_order_permutation(total_slices, packages=packages)
+            if perm is not None:
+                if position.shape[0] == total_slices:
+                    position = position[perm]
+                    if orientation.shape[0] == position.shape[0]:
+                        orientation = orientation[perm]
+                else:
+                    shape_fg = tuple(getattr(self, "shape_fg", ()) or ())
+                    dim_type = [str(name).upper() for name in getattr(self, "dim_type", ())]
+                    encoded_dim = int(getattr(self, "encoded_dim", 2))
+                    if shape_fg and position.shape[0] == int(np.prod(shape_fg)) and "FG_SLICE" in dim_type:
+                        fg_slice_rel = dim_type.index("FG_SLICE") - encoded_dim
+                        if 0 <= fg_slice_rel < len(shape_fg) and shape_fg[fg_slice_rel] == total_slices:
+                            pos_fg = np.take(position.reshape((*shape_fg, 3), order="F"), perm, axis=fg_slice_rel)
+                            position = pos_fg.reshape((-1, 3), order="F")
+                            if orientation.shape[0] == position.shape[0]:
+                                ori_fg = np.take(orientation.reshape((*shape_fg, 9), order="F"), perm, axis=fg_slice_rel)
+                                orientation = ori_fg.reshape((-1, 9), order="F")
+                    else:
+                        fallback_perm = self._disk_slice_order_permutation(position.shape[0], packages=[(0, position.shape[0])])
+                        if fallback_perm is not None:
+                            position = position[fallback_perm]
+                            if orientation.shape[0] == position.shape[0]:
+                                orientation = orientation[fallback_perm]
 
         return position, orientation
+
+    @staticmethod
+    def _safe_float_array(value):
+        """Parse a scalar, array, or numeric-prefixed JCAMP string into a 1-D float array."""
+        if value is None:
+            return None
+        if isinstance(value, str):
+            match = re.match(r"\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)", value)
+            return np.array([float(match.group(1))], dtype=float) if match else None
+        try:
+            return np.atleast_1d(np.asarray(value, dtype=float)).reshape(-1)
+        except (TypeError, ValueError):
+            out = []
+            for item in np.atleast_1d(value).reshape(-1):
+                match = re.match(r"\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)", str(item))
+                if not match:
+                    return None
+                out.append(float(match.group(1)))
+            return np.array(out, dtype=float)
+
+    @staticmethod
+    def _pack_transposition(transp_arr, first, nslices):
+        """Resolve per-package ``RECO_transposition`` for the package starting at slice `first`."""
+        if transp_arr.size <= 1:
+            return int(transp_arr[0]) if transp_arr.size == 1 else 0
+        if transp_arr.size == nslices:
+            return int(transp_arr[first])
+        if nslices > 0 and transp_arr.size % nslices == 0:
+            stride = transp_arr.size // nslices
+            return int(transp_arr[first * stride])
+        return int(transp_arr[min(first, transp_arr.size - 1)])
+
+    def _legacy_2dseq_geometry(self):
+        """Derive ``(packages, affines)`` in DICOM LPS for legacy PV2.x-3.x ``2dseq`` without ``visu_pars``.
+
+        Follows spec 5.4, 6.9, 7.10, 12, and 13.3: reorders ``ACQ_grad_matrix``
+        using ``ACQ_obj_order`` / ``PVM_ObjOrderList`` / ``IMND_obj_order`` /
+        ``IMND_slice_list``, applies per-package ``RECO_transposition``, uses
+        ``ACQ_slice_thick`` with a right-handed normal for single-slice packages,
+        and uses the 3-D partition step ``fov[2] / size[2]`` for 3-D volumes.
+        """
+        grad = self._parameter_value("ACQ_grad_matrix")
+        if grad is None:
+            grad = self._parameter_value("ACQ_GradientMatrix")
+        if grad is None:
+            raise UnsupportedDatasetType(f"an image affine for {self.path}, which carries no VisuCorePosition/VisuCoreOrientation or ACQ_grad_matrix (spec 5.4/7.2),")
+
+        matrices = np.asarray(grad, dtype=float).reshape(-1, 3, 3)
+        if matrices.shape[0] > 1:
+            matrices = matrices[np.argsort(self._slice_acquisition_order(matrices.shape[0]))]
+
+        pv_version = str(getattr(self, "pv_version", "") or "")
+        if not pv_version:
+            pv_version = str(self._parameter_value("ACQ_sw_version", "") or "").replace("PV-", "").replace("PV ", "").strip()
+        generation = pv_version.split(".")[0]
+        is_pv360 = generation == "360" or "ACQ_GradientMatrix" in self or "ACQ_ScanPipeJobSettings" in self
+        frame = VISU_DICOM_PV_MATRIX
+        if is_pv360:
+            patient_pos = str(self._parameter_value("ACQ_patient_pos", ""))
+            if patient_pos not in SUBJECT_POSITION_MATRICES:
+                raise UnsupportedDatasetType(f"an image affine for {self.path}, a PV360 dataset whose ACQ_patient_pos {patient_pos!r} is not a subject position of spec 5.6,")
+            frame = VISU_DICOM_PV_MATRIX @ SUBJECT_POSITION_MATRICES[patient_pos]
+
+        shape_block = tuple(getattr(self, "shape_block", ()) or ())
+        dim = int(self._parameter_value("ACQ_dim") or self._parameter_value("IMND_dim") or len(shape_block) or 2)
+        if dim not in (2, 3):
+            raise UnsupportedDatasetType(f"an image affine for {self.path}, whose legacy dimension {dim} is neither 2 nor 3 (spec 5.1/13.3),")
+        nslices = int(self._parameter_value("NSLICES") or self._parameter_value("IMND_n_slices") or matrices.shape[0])
+
+        fov_cm = self._safe_float_array(self._parameter_value("RECO_fov"))
+        fov_pre_transp = fov_cm is not None
+        if fov_cm is None:
+            fov_cm = self._safe_float_array(self._parameter_value("IMND_fov"))
+            fov_pre_transp = fov_cm is not None
+        if fov_cm is None:
+            fov_cm = self._safe_float_array(self._parameter_value("ACQ_fov"))
+            fov_pre_transp = fov_cm is not None
+        if fov_cm is None:
+            pr_sta = self._safe_float_array(self._parameter_value("PR_STA"))
+            if pr_sta is not None and pr_sta.size >= dim and np.all(pr_sta[:dim] > 0):
+                fov_cm = pr_sta[:dim]
+                fov_pre_transp = False
+        if fov_cm is None or fov_cm.size < dim:
+            raise UnsupportedDatasetType(f"an image affine for {self.path}, which carries no legacy FOV (spec 6.11/8/13.3),")
+        fov = fov_cm[:dim] * 10.0  # cm -> mm
+
+        size = self._safe_float_array(self._parameter_value("RECO_size"))
+        size_pre_transp = size is not None and size.size >= dim
+        if not size_pre_transp:
+            size_list = list(shape_block)
+            if dim == 3 and len(size_list) == 2:
+                im_siz = self._positive_int_parameter("IM_SIZ")
+                if im_siz is not None:
+                    size_list.append(im_siz)
+            size = np.array(size_list, dtype=float)
+        if size.size < dim or np.any(size[:dim] <= 0):
+            raise UnsupportedDatasetType(f"an image affine for {self.path}, which carries no valid legacy matrix size (spec 6.9/8/13.3),")
+
+        transp = self._parameter_value("RECO_transposition")
+        transp_arr = np.atleast_1d(np.asarray(transp, dtype=int)).reshape(-1) if transp is not None else np.array([0], dtype=int)
+
+        read_off = self._safe_float_array(self._parameter_value("ACQ_read_offset"))
+        if read_off is None:
+            read_off = self._safe_float_array(self._parameter_value("IMND_read_offset"))
+        phase_off = self._safe_float_array(self._parameter_value("ACQ_phase1_offset"))
+        if phase_off is None:
+            phase_off = self._safe_float_array(self._parameter_value("IMND_phase1_offset"))
+        slice_off = self._safe_float_array(self._parameter_value("ACQ_slice_offset"))
+        if slice_off is None:
+            slice_off = self._safe_float_array(self._parameter_value("IMND_slice_offset"))
+        offs = [np.zeros(1) if values is None else values for values in (read_off, phase_off, slice_off)]
+
+        sepn = self._safe_float_array(self._parameter_value("ACQ_slice_sepn"))
+        thick = self._safe_float_array(self._parameter_value("ACQ_slice_thick") or self._parameter_value("IMND_slice_thick"))
+        thick_val = float(thick[0]) if (thick is not None and thick.size and thick[0] > 0) else 1.0
+
+        if dim == 3:
+            packages = [(0, 1)]
+        else:
+            packages = []
+            start = 0
+            for idx in range(1, nslices):
+                m_prev = matrices[min(idx - 1, len(matrices) - 1)]
+                m_curr = matrices[min(idx, len(matrices) - 1)]
+                if not np.allclose(m_prev, m_curr, atol=1e-4):
+                    packages.append((start, idx - start))
+                    start = idx
+            packages.append((start, nslices - start))
+
+        def _at(arr, idx):
+            return arr[min(idx, len(arr) - 1)]
+
+        def _pack_sepn(pack_idx, first):
+            if sepn is None or sepn.size == 0:
+                return thick_val
+            if sepn.size == len(packages):
+                val = float(sepn[pack_idx])
+            elif sepn.size > first:
+                val = float(sepn[first])
+            else:
+                val = float(sepn[0])
+            return val if val > 0 else thick_val
+
+        affines = []
+        for pack_idx, (first, count) in enumerate(packages):
+            t_pack = self._pack_transposition(transp_arr, first, nslices)
+            pack_fov = fov.copy()
+            pack_size = size.copy()
+            if t_pack > 0:
+                a, b = (0, dim - 1) if t_pack >= dim else (t_pack - 1, t_pack)
+                if not fov_pre_transp:
+                    pack_fov[a], pack_fov[b] = pack_fov[b], pack_fov[a]
+                if not size_pre_transp:
+                    pack_size[a], pack_size[b] = pack_size[b], pack_size[a]
+
+            matrix = _at(matrices, first)
+            read, phase, normal = (frame @ matrix.T).T
+            centre = frame @ (matrix.T @ [_at(v, first) for v in offs])
+            cols = [-read * pack_fov[0] / pack_size[0], -phase * pack_fov[1] / pack_size[1]]
+            origin = centre + read * pack_fov[0] / 2.0 + phase * pack_fov[1] / 2.0
+            if dim == 3:
+                step = pack_fov[2] / pack_size[2]
+                cols.append(normal * step)
+                # Pre-PV6 places partition N/2 at slab centre; PV6+ centres the grid between partitions.
+                origin = origin - normal * (pack_fov[2] / 2.0 - (0.0 if generation in {"", "2", "3", "4", "5"} else step / 2.0))
+            elif count <= 1:
+                # Single-slice package: use slice thickness, not inter-slice separation.
+                step = thick_val
+                cols.append(normal * step)
+            elif len(offs[2]) > first + 1 and offs[2][first + 1] != offs[2][first]:
+                centre_next = frame @ (matrix.T @ [_at(v, first + 1) for v in offs])
+                cols.append(centre_next - centre)
+            else:
+                step = _pack_sepn(pack_idx, first)
+                cols.append(normal * step)
+
+            if t_pack > 0:
+                a, b = (0, dim - 1) if t_pack >= dim else (t_pack - 1, t_pack)
+                cols[a], cols[b] = cols[b], cols[a]
+
+            if dim == 2 and count <= 1:
+                # Spec 12: single-slice orientation row 2 is the right-handed
+                # completion of the (possibly transposed) in-plane axes.
+                n0, n1 = np.linalg.norm(cols[0]), np.linalg.norm(cols[1])
+                if n0 > 0 and n1 > 0:
+                    cols[2] = np.cross(cols[0] / n0, cols[1] / n1) * abs(step)
+
+            affine = np.eye(4)
+            affine[:3, :3] = np.column_stack(cols)
+            affine[:3, 3] = origin
+            affines.append(affine)
+        return packages, affines
 
     def slice_packages_index(self):
         """``[(first_frame, n_slices)]`` per slice package -- spec 7.10.
 
         Packages may have different slice counts, so each package carries its own
         count.  PV5.1 writes no slice-package parameters at all; there, frames
-        sharing one orientation are grouped instead.
+        sharing one orientation are grouped instead. Legacy PV2.x-3.x ``2dseq``
+        reconstructions without ``visu_pars`` derive packages from
+        ``ACQ_grad_matrix`` (spec 5.4/13.3).
         """
         packs = self._parameter_value("VisuCoreSlicePacksSlices")
         if packs is not None:
             return [(int(first), int(count)) for first, count in np.atleast_2d(np.asarray(packs, dtype=int))]
 
         if self._parameter_value("VisuCorePosition") is None or self._parameter_value("VisuCoreOrientation") is None:
+            if self.type == "2dseq" and "visu_pars" not in (self._parameters or {}):
+                try:
+                    packages, _ = self._legacy_2dseq_geometry()
+                    return packages
+                except UnsupportedDatasetType:
+                    pass
             # Without geometry there is no evidence for a package boundary.
             # Keep the dataset loadable (and let affine access report the
             # missing geometry) rather than treating it as a malformed split.
@@ -1713,7 +2209,7 @@ class Dataset:
                 frame_count = shape_frames[0] if shape_frames else 1
             return [(0, int(frame_count))]
 
-        position, orientation = self._frame_geometry()
+        position, orientation = self._raw_visu_geometry()
         count = position.shape[0]
         if orientation.shape[0] < count:
             return [(0, count)]
@@ -1732,12 +2228,18 @@ class Dataset:
         7.10, 12): ``VisuCoreOrientation`` maps patient to image coordinates
         (``i = M.p``), so its transpose maps image to patient, and
         ``VisuCorePosition`` is the centre of the first voxel transferred, which
-        is the translation.
+        is the translation. On legacy PV2.x-3.x ``2dseq`` datasets lacking
+        ``visu_pars``, falls back to ``acqp``/``reco``/``imnd``/``d3proc``
+        geometry (spec 5.4, 6.9, 12, 13.3).
 
         The result is in the Visu/DICOM patient frame (R->L, A->P, F->H).  A
         NIfTI writer converts with ``np.diag([-1, -1, 1, 1]) @ affine``; the
         ParaVision user-interface frame needs both ends transformed, per spec 12.
         """
+        if self.type == "2dseq" and "visu_pars" not in (self._parameters or {}):
+            _, affines = self._legacy_2dseq_geometry()
+            return affines[package]
+
         dimension = int(self._parameter_value("VisuCoreDim", 2))
         size = np.atleast_1d(np.asarray(self._parameter_value("VisuCoreSize"), dtype=float))
         extent = np.atleast_1d(np.asarray(self._parameter_value("VisuCoreExtent"), dtype=float))
@@ -1779,7 +2281,9 @@ class Dataset:
             carry no geometry at all
         """
         descriptors = np.atleast_1d(np.asarray(self._parameter_value("VisuCoreDimDesc", []))).astype(str)
-        if descriptors.size and any(descriptor != "spatial" for descriptor in descriptors):
+        if not descriptors.size and self.type == "2dseq" and "visu_pars" not in (self._parameters or {}):
+            descriptors = np.atleast_1d(np.asarray(self._parameter_value("ACQ_dim_desc", []))).astype(str)
+        if descriptors.size and any(descriptor.lower() != "spatial" for descriptor in descriptors):
             raise UnsupportedDatasetType(f"an image affine for {self.path}, whose frames are {sorted(set(descriptors))} rather than purely spatial (spec 7.2),")
         if len(self.slice_packages_index()) > 1:
             warnings.warn(
@@ -1875,11 +2379,43 @@ class Dataset:
         return value
 
     def _slice_acquisition_order(self, count):
-        """The slice acquired at each position: ACQ_obj_order while it counts slices, else the method's list (spec 5.2)."""
-        for name in ("ACQ_obj_order", "PVM_ObjOrderList"):
-            order = self._parameter_value(name)
-            if order is not None and np.atleast_1d(order).size == count:
-                return np.atleast_1d(order).astype(int)
+        """The slice acquired at each position: ACQ_obj_order, PVM_ObjOrderList, or IMND order (spec 5.2/5.4)."""
+        expected = list(range(count))
+
+        def _valid_perm(raw):
+            if raw is None:
+                return None
+            try:
+                arr = np.atleast_1d(np.asarray(raw, dtype=int)).reshape(-1)
+            except (TypeError, ValueError):
+                return None
+            if arr.size == count and sorted(arr.tolist()) == expected:
+                return arr
+            return None
+
+        obj_order = self._parameter_value("ACQ_obj_order")
+        for candidate in (
+            obj_order,
+            self._parameter_value("PVM_ObjOrderList"),
+            self._parameter_value("IMND_obj_order"),
+            self._parameter_value("IMND_slice_list"),
+        ):
+            perm = _valid_perm(candidate)
+            if perm is not None:
+                return perm
+
+        if obj_order is not None:
+            try:
+                arr = np.atleast_1d(np.asarray(obj_order, dtype=int)).reshape(-1)
+            except (TypeError, ValueError):
+                arr = None
+            if arr is not None and arr.size > count and arr.size % count == 0:
+                factor = arr.size // count
+                for derived in (arr[::factor] // factor, arr[:count]):
+                    perm = _valid_perm(derived)
+                    if perm is not None:
+                        return perm
+
         return np.arange(count)
 
     def acquisition_affines(self):
@@ -2140,14 +2676,10 @@ class Dataset:
         axis_size = data_shape[axis]
         if (offset or shared) and parameter.ndim and parameter.shape[0] >= offset + axis_size:
             parameter = parameter[offset : offset + axis_size]
-        if (
-            self._is_disk_reverse_slice_order()
-            and int(self._parameter_value("VisuCoreDim", 2)) < 3
-            and str(self.dim_type[axis]).upper() == "FG_SLICE"
-            and parameter.ndim
-            and parameter.shape[0] == axis_size
-        ):
-            parameter = parameter[::-1]
+        if int(self._parameter_value("VisuCoreDim", 2)) < 3 and str(self.dim_type[axis]).upper() == "FG_SLICE" and parameter.ndim and parameter.shape[0] == axis_size:
+            perm = self._disk_slice_order_permutation(axis_size)
+            if perm is not None:
+                parameter = parameter[perm]
         return self._align_to_frame_groups(parameter, [axis])
 
     def _align_to_frame_groups(self, parameter, parameter_axes):
